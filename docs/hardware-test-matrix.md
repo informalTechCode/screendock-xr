@@ -56,6 +56,8 @@ Use an HDMI source that emits a repeating synthetic flash and click together. Wi
 
 With both viewers visible in Home Space, assign one audio-capable card to each and play a different sound through each card. Enable both sources and listen for both sounds on the same output. Mute each viewer in turn. Save and reload a paired setup with both enabled, then interrupt playback from another media app and check both viewers’ response.
 
+On the puck, verify **Controls → Settings → Mix with other apps** is on by default after a new install or an upgrade from v0.2.0. Play a video in YouTube and listen for both the video and the capture card on the glasses. Mute the game in **Audio source** and verify that YouTube remains audible. Repeat with mixing off and check how the viewer responds when YouTube takes focus. Record the actual playback route, especially if a USB camera is attached.
+
 In **Check input**, silence the HDMI source and verify the incoming meter falls while the card stays connected. Play the test tone on the selected Android route and listen for it at the expected output. Restore the source audio and compare the meter with the audible signal.
 
 For A/V offset, use an external tool that timestamps screen light and playback sound on one clock. Take a series of flash and click pairs near the beginning and end of the run. Report the sign convention, median, spread and drift across the interval. ScreenDock XR’s receipt and buffer diagnostics help interpret the result. The measurement should include the display and audio output path.

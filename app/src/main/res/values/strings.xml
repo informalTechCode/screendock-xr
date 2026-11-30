@@ -6,6 +6,8 @@
     <string name="settings">Settings</string>
     <string name="developer_tools">Developer tools</string>
     <string name="help">Help</string>
+    <string name="mix_with_other_apps">Mix with other apps</string>
+    <string name="help_audio_mix">Keep this viewer visible to hear your capture card alongside music or video from another app. Turn off Mix with other apps in Settings if you want other media to interrupt the capture audio.</string>
     <string name="back_to_settings">Back to Settings</string>
     <string name="help_viewing_title">Viewing a source</string>
     <string name="help_viewing">Connect the HDMI source to a USB capture card, then plug the card into your Android device. Tap the picture or press the Menu key to open Controls. Use Select input to choose a card, Audio source to choose what you hear, and Tile feeds to see several displays together.</string>

@@ -43,6 +43,7 @@ import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.ResizeEvent
 import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
+import io.github.informaltechcode.quietview.audio.AudioPlayback
 import io.github.informaltechcode.quietview.capture.InputController
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureFraming
@@ -90,6 +91,7 @@ class ViewerInstrumentation : Instrumentation() {
             checks.add("capturePickerTracksAttachedCards" to ::capturePickerTracksAttachedCards)
             checks.add("savedDisplayLayoutUpgrade" to ::savedDisplayLayoutUpgrade)
             if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
+                checks.add("mixedPlaybackKeepsExternalAudioFocus" to ::checkMixedAudioFocus)
                 checks.add("inputPanelToneLifecycle" to ::inputPanelToneLifecycle)
                 if (secureOverlayDisplay() != null) checks.add("externalWorkspaceTrackpad" to ::checkExternalTrackpad)
             }
@@ -259,6 +261,8 @@ class ViewerInstrumentation : Instrumentation() {
         var activity = launch()
         val preferences = activity.getPreferences(0)
         val previous = preferences.all["developer_tools"] as? Boolean
+        val previousMix = preferences.all["mix_with_other_apps"] as? Boolean
+        val mix = "Mix with other apps"
         val clarity = "Favor text clarity in automatic video mode"
         val advanced = listOf("Check input", "Capture statistics", clarity, "Allow a small audio alignment buffer")
         fun tap(label: String) {
@@ -270,6 +274,12 @@ class ViewerInstrumentation : Instrumentation() {
             waitForIdleSync()
         }
         fun openSettings() { tap("Controls"); tap("Settings") }
+        fun verifyMix(expected: Boolean) = mainCall {
+            val toggle = find(actionWindow(mix), mix) as CompoundButton
+            check(toggle.isChecked == expected && (field(activity, "audio") as AudioPlayback).mixWithOtherApps == expected) {
+                "The mix setting and the active viewer's playback policy must agree"
+            }
+        }
         fun verify(enabled: Boolean) = mainCall {
             val panel = actionWindow("Developer tools")
             check((find(panel, "Developer tools") as CompoundButton).isChecked == enabled)
@@ -277,9 +287,15 @@ class ViewerInstrumentation : Instrumentation() {
             check(advanced.all { (find(panel, it) != null) == enabled }) { "Incorrect developer tools visibility" }
         }
         try {
-            check(preferences.edit().remove("developer_tools").commit())
+            runOnMainSync { activity.finish() }
+            waitForIdleSync()
+            check(preferences.edit().remove("developer_tools").remove("mix_with_other_apps").commit())
+            activity = launch()
             openSettings()
             verify(false)
+            verifyMix(true)
+            tap(mix)
+            verifyMix(false)
             tap("Help")
             mainCall {
                 val help = actionWindow("Back to Settings")
@@ -306,6 +322,9 @@ class ViewerInstrumentation : Instrumentation() {
             activity = launch()
             openSettings()
             verify(true)
+            verifyMix(false)
+            tap(mix)
+            verifyMix(true)
             tap("Developer tools")
             verify(false)
             tap("Done")
@@ -316,6 +335,7 @@ class ViewerInstrumentation : Instrumentation() {
             runOnMainSync { activity.finish() }
             val editor = preferences.edit()
             if (previous == null) editor.remove("developer_tools") else editor.putBoolean("developer_tools", previous)
+            if (previousMix == null) editor.remove("mix_with_other_apps") else editor.putBoolean("mix_with_other_apps", previousMix)
             editor.commit()
         }
     }

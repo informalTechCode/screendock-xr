@@ -2,9 +2,11 @@
 
 ## Choose what plays
 
-Display 1 is each viewer’s default audio source. Playback starts when that display’s selected USB card provides live video and supported audio. The automatic selection tries once per active source session and requires the USB grant and system audio focus. In **Controls → Audio source**, choose **Muted**, pick an eligible display, or choose **Display 1 (automatic)** to retry and restore the default behavior. Choosing a different display tab or moving a panel leaves the audio choice alone. Manual selection and mute apply to the current viewer session.
+Display 1 is each viewer’s default audio source. Playback starts when that display’s selected USB card provides live video and supported audio. Automatic selection tries once per active source session and requires the USB grant. In **Controls → Audio source**, choose **Muted**, pick an eligible display, or choose **Display 1 (automatic)** to retry and restore the default behavior. Choosing a different display tab or moving a panel leaves the audio choice alone. Manual selection and mute apply to the current viewer session.
 
 To hear two cards together on Aura, open ScreenDock XR and Companion side by side in Home Space. Assign a different audio-capable card to each and choose its display under **Controls → Audio source** in each window. Both play through the Android media output. Muting or changing the source in one viewer leaves the other viewer’s choice in place. A paired setup saves both choices. Older setups open with the audio and mute selections they already contained.
+
+You can listen to a game alongside YouTube or another media app. **Controls → Settings → Mix with other apps** is on by default in each viewer, including after upgrading from v0.2.0. Keep the viewer visible. It plays its selected capture card through Android’s media output without requesting audio focus. Android can still lower or silence playback. If Android reports a call, ScreenDock mutes capture audio. After the call, reselect the display in **Controls → Audio source**. Turn mixing off in a viewer if you want other media to interrupt that viewer’s audio.
 
 ## Hardware and privacy
 
@@ -18,7 +20,7 @@ Select the display in **Controls**, open **Settings**, turn on **Developer tools
 
 | Reading | Meaning |
 | --- | --- |
-| **Opening Display N audio** | The viewer has requested focus and is opening the selected USB audio stream. |
+| **Opening Display N audio** | The viewer is opening the selected USB audio stream. |
 | **Display N · [device name]** | Android reported the output route used by the viewer’s AudioTrack. |
 | A moving meter | Samples arriving from the selected card contain a signal. If you hear silence, check the Android output route and media volume. |
 | Receiving silence | The selected stream is open, and its recent samples are quiet. Check the HDMI source’s audio output and mute state. |
@@ -30,6 +32,10 @@ If the viewer detects a signal and you hear silence, check Android’s media vol
 
 ## Timing and tested behavior
 
-When both viewers play, one holds Android media focus for the pair. Each viewer plays its own card through its own AudioTrack and follows system routing. An interruption from another app applies to both. PCM conversion uses bounded linear interpolation with a queue-based drift adjustment capped at ±1,000 ppm. The output queue target starts at roughly 20 ms. With **Developer tools** on, enable **Allow a small audio alignment buffer** under **Controls → Settings** to add up to 25 ms to that target based on the selected video’s recent receipt age. Those targets describe buffering policy. Actual A/V offset depends on the card, transport, display and Android output route.
+When both viewers have **Mix with other apps** turned off, one holds Android media focus for the pair and an interruption from another app applies to both. Each viewer plays its own card through its own AudioTrack and follows system routing. PCM conversion uses bounded linear interpolation with a queue-based drift adjustment capped at ±1,000 ppm. The output queue target starts at roughly 20 ms. With **Developer tools** on, enable **Allow a small audio alignment buffer** under **Controls → Settings** to add up to 25 ms to that target based on the selected video’s recent receipt age. Those targets describe buffering policy. Actual A/V offset depends on the card, transport, display and Android output route.
 
-The USB worker keeps reading completed PCM when the kernel temporarily declines an isochronous request submission. It retries idle requests within its fixed queue and ends playback if the source stalls. On one Aura card, the earlier manual-selection build received a non-silent signal and held an active 48 kHz AudioTrack to the XR Puck during a five-minute checkpoint. One underrun had already been counted at the first sample. We verified the new default selection in automated UI tests. Audible playback with the new default, A/V offset and drift, and additional routes remain pending. See the [release debrief](first-build-debrief.md#physical-aura-results) and [physical audio test procedure](hardware-test-matrix.md#verify-audio-and-av-offset).
+The USB worker keeps reading completed PCM when the kernel temporarily declines an isochronous request submission. It retries idle requests within its fixed queue and ends playback if the source stalls. On one Aura card, the earlier manual-selection build received a non-silent signal and held an active 48 kHz AudioTrack to the XR Puck during a five-minute checkpoint. One underrun had already been counted at the first sample. Automated UI tests covered default source selection. A/V offset, drift and additional output routes still need physical measurement. See the [release debrief](first-build-debrief.md#physical-aura-results) and [physical audio test procedure](hardware-test-matrix.md#verify-audio-and-av-offset).
+
+On the physical Android XR Puck with v0.2.0, Android routed media to a connected DJI Pocket 3 camera. Unplugging the camera switched media to the XREAL Aura glasses. With the glasses selected, starting YouTube took audio focus and stopped Display 1 playback twice. That build predates **Mix with other apps**.
+
+On November 30, 2026, both viewers were upgraded in place on that puck to v0.3.0 (local build 30). With the main viewer visible, YouTube XR took audio focus and Display 1’s 48 kHz playback continued advancing. The wearer confirmed hearing Zelda from the capture card and YouTube together through the XREAL Aura glasses.

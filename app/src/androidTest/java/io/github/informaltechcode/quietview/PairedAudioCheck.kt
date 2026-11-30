@@ -14,19 +14,82 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+private val mediaAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()
+
+private fun loopingMediaTrack(): AudioTrack {
+    val samples = testToneSamples()
+    return AudioTrack.Builder().setAudioAttributes(mediaAttributes)
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(48_000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(samples.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build().also { track ->
+            check(track.write(samples, 0, samples.size) == samples.size)
+            check(track.setLoopPoints(0, samples.size, -1) == AudioTrack.SUCCESS)
+        }
+}
+
+private fun AudioTrack.checkAdvancing() {
+    val before = playbackHeadPosition
+    val deadline = SystemClock.elapsedRealtime() + 5_000
+    while (playbackHeadPosition == before) {
+        check(playState == AudioTrack.PLAYSTATE_PLAYING && SystemClock.elapsedRealtime() < deadline) {
+            "The synthetic AudioTrack did not advance"
+        }
+        SystemClock.sleep(30)
+    }
+}
+
+/** Exercise the same focus decision as USB capture with a looping synthetic source. */
+internal fun ViewerInstrumentation.checkMixedAudioFocus() {
+    val activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val manager = checkNotNull(activity.getSystemService(AudioManager::class.java))
+    val firstEvents = LinkedBlockingQueue<Int>()
+    val first = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(mediaAttributes)
+        .setOnAudioFocusChangeListener { firstEvents.offer(it) }.build()
+    val second = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(mediaAttributes)
+        .setOnAudioFocusChangeListener { }.build()
+    val viewerEvents = LinkedBlockingQueue<Int>()
+    val viewer = mainCall { ViewerAudioFocus(activity, mediaAttributes) }
+    val track = loopingMediaTrack()
+    try {
+        await { activity.hasWindowFocus() }
+        check(manager.requestAudioFocus(first) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        mainCall {
+            viewer.request(mixWithOtherApps = true) { action ->
+                if (action == AudioManager.AUDIOFOCUS_GAIN) track.play() else track.pause()
+                viewerEvents.offer(action)
+            }
+        }
+        check(viewerEvents.poll(5, TimeUnit.SECONDS) == AudioManager.AUDIOFOCUS_GAIN)
+        track.checkAdvancing()
+        // A transient request identifies who still owns focus after the mixed viewer started.
+        val transient = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(mediaAttributes)
+            .setOnAudioFocusChangeListener { }.build()
+        try {
+            check(manager.requestAudioFocus(transient) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            check(firstEvents.poll(5, TimeUnit.SECONDS) == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                "The first media client lost ownership when mixed playback started"
+            }
+        } finally { manager.abandonAudioFocusRequest(transient) }
+        check(firstEvents.poll(5, TimeUnit.SECONDS) == AudioManager.AUDIOFOCUS_GAIN)
+        check(manager.requestAudioFocus(second) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        check(firstEvents.poll(5, TimeUnit.SECONDS) == AudioManager.AUDIOFOCUS_LOSS)
+        track.checkAdvancing()
+        check(viewerEvents.isEmpty()) { "Mixed playback received an external focus interruption" }
+    } finally {
+        manager.abandonAudioFocusRequest(second)
+        manager.abandonAudioFocusRequest(first)
+        mainCall { viewer.close(); track.release(); activity.finish() }
+    }
+}
+
 /** The pair driver starts this instrumentation in both viewer UIDs, Primary first. */
 internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
     val activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val primary = activity.packageName == "io.github.informaltechcode.quietview.debug"
     val manager = checkNotNull(activity.getSystemService(AudioManager::class.java))
-    val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE).build()
-    val samples = testToneSamples()
-    val track = AudioTrack.Builder().setAudioAttributes(attributes)
-        .setAudioFormat(AudioFormat.Builder().setSampleRate(48_000).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setBufferSizeInBytes(samples.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
-    val focus = mainCall { ViewerAudioFocus(activity, attributes) }
+    val track = loopingMediaTrack()
+    val focus = mainCall { ViewerAudioFocus(activity, mediaAttributes) }
     val events = LinkedBlockingQueue<Int>()
     val ready = File(activity.cacheDir, "paired-audio-ready")
     var competitor: AudioFocusRequest? = null
@@ -36,20 +99,10 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
         val received = events.poll(25, TimeUnit.SECONDS)
         check(received == action) { "${activity.packageName} expected focus $action, received $received" }
     }
-    fun advancing() {
-        val before = track.playbackHeadPosition
-        val deadline = SystemClock.elapsedRealtime() + 5_000
-        while (track.playbackHeadPosition == before) {
-            check(track.playState == AudioTrack.PLAYSTATE_PLAYING && SystemClock.elapsedRealtime() < deadline) {
-                "${activity.packageName} synthetic AudioTrack did not advance"
-            }
-            SystemClock.sleep(30)
-        }
-    }
     // An independent Android focus client in the second UID interrupts the shared viewer focus.
     fun interrupt(gain: Int) {
         if (primary) return
-        competitor = AudioFocusRequest.Builder(gain).setAudioAttributes(attributes)
+        competitor = AudioFocusRequest.Builder(gain).setAudioAttributes(mediaAttributes)
             .setOnAudioFocusChangeListener { }.build().also {
                 check(manager.requestAudioFocus(it) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             }
@@ -65,10 +118,8 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
         }
     }
     try {
-        check(track.write(samples, 0, samples.size) == samples.size)
-        check(track.setLoopPoints(0, samples.size, -1) == AudioTrack.SUCCESS)
         mainCall {
-            focus.request { action ->
+            focus.request(mixWithOtherApps = false) { action ->
                 when (action) {
                     AudioManager.AUDIOFOCUS_GAIN -> { track.setVolume(1f); track.play() }
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -81,7 +132,7 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
             }
         }
         expect(AudioManager.AUDIOFOCUS_GAIN)
-        advancing()
+        track.checkAdvancing()
         if (primary) {
             headBeforePeerStarts = track.playbackHeadPosition
             ready.writeText("playing")
@@ -90,7 +141,7 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
         interrupt(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         expect(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         if (primary) check(headAtDuck != headBeforePeerStarts) { "Primary stopped advancing when Companion joined" }
-        else advancing()
+        else track.checkAdvancing()
         relinquish()
         expect(AudioManager.AUDIOFOCUS_GAIN)
         if (muteOwner) {
@@ -101,7 +152,7 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
                 check(track.playState == AudioTrack.PLAYSTATE_PAUSED)
             } else {
                 waitForDriver("paired-audio-muted")
-                advancing()
+                track.checkAdvancing()
                 interrupt(AudioManager.AUDIOFOCUS_GAIN)
                 expect(AudioManager.AUDIOFOCUS_LOSS)
             }
@@ -111,7 +162,7 @@ internal fun ViewerInstrumentation.checkPairedAudioFocus(muteOwner: Boolean) {
         expect(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
         relinquish()
         expect(AudioManager.AUDIOFOCUS_GAIN)
-        if (!primary) advancing()
+        if (!primary) track.checkAdvancing()
         interrupt(AudioManager.AUDIOFOCUS_GAIN)
         expect(AudioManager.AUDIOFOCUS_LOSS)
         check(track.playState == AudioTrack.PLAYSTATE_PAUSED)

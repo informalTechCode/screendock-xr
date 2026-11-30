@@ -23,9 +23,18 @@ A card can be visible in the picker and granted to the app while its data interf
 ## Audio and output routing
 
 1. Confirm the target display has live video. In **Controls → Audio source**, choose **Display 1 (automatic)** or the explicit entry for a supported live source. If the display is absent, its USB audio format or channel layout may be unsupported or ambiguous.
-2. Check that the HDMI source sends audio to the card. Try a known tone routed over HDMI. Use the Android device’s media-volume controls and check its current output. A Bluetooth or wired route change can end ScreenDock XR’s audio session.
+2. Check that the HDMI source sends audio to the card. Try a known tone routed over HDMI. In **Check input**, read **Playback route**. A connected USB camera can become Android’s media output. If that happens, select your usual listening device in Android’s output controls if available, or disconnect the camera briefly to test. Check media volume on the new route.
 3. Open **Check input** and choose **Play test tone**. If you hear the tone while the selected audio stream reports silence, check the HDMI source’s mute, output and channel configuration. If the meter moves but the tone is also inaudible, check the current Android output route, media volume and audio focus.
 4. If audio focus, USB access, privacy settings or the output changed, open **Audio source** and choose again. A healthy picture can continue while audio is muted or unavailable.
+5. If game sound stops whenever you start YouTube, check **Controls → Settings → Mix with other apps** in the game viewer. It is on by default. If you prefer to keep it off, pause YouTube before reselecting the game audio.
+
+**If the glasses also go silent with ScreenDock closed**, play audio in another app with the glasses connected. Attach the empty USB hub, then add each camera or card separately. If sound moves when you add one device, check Android’s media output for that device and select **XREAL AURA** if offered. On our puck the DJI Pocket 3 advertised a USB headset output, while the card labeled **USB3 Video** appeared only as an audio input. The Aura glasses themselves use USB audio, so leave Android’s global **Disable USB audio routing** switch off for this test.
+
+If Android still lists **XREAL AURA** as the output and the glasses stay silent, unplug the glasses from the puck and reconnect them. In a physical test with ScreenDock closed, YouTube kept playing and Android showed a signal on the Aura output even after the capture dongle was removed. Reconnecting the glasses restored audible playback. The dongle was unplugged during that recovery.
+
+**If adding a DJI Pocket 3 silences the glasses**, disconnect just the DJI’s USB cable and leave the dongle and HDMI capture card attached. On our Android 14 XR puck, YouTube stayed audible when the dongle and **USB3 Video** card were attached. Adding the DJI moved YouTube to the camera’s USB headset output. The system picker showed a single **USB** entry, and reconnecting the glasses also reconnected the camera’s audio endpoint, which Android selected again.
+
+If silence continues after unplugging the DJI, keep the DJI unplugged while reconnecting the glasses. In one test, setting the system media preference to Aura moved the live YouTube track to the glasses’ output, but the wearer still heard silence. When the DJI was then removed, the puck’s USB audio driver tried to open playback on the input-only capture card and reported that the output was missing.
 
 See [audio compatibility and timing](audio.md) for the supported UAC formats and the behavior of the optional alignment buffer.
 

@@ -40,6 +40,6 @@ All output paths read the same per-input decoded frames. Ordinary Android uses o
 
 For a paired restore, `ViewerPairing` stages the requested setup, releases conflicting sessions and commits the assignments. USB attachment keys remain in a short-lived transaction. Each viewer rechecks the device and grant before opening its assigned card. Each restores its own selected audio source or mute setting.
 
-For simultaneous playback, Primary’s focus coordinator chooses one participating viewer to hold Android media focus. The other viewer receives focus changes through the same signature-protected service. Each viewer decodes and plays its own USB audio locally. A standalone viewer requests focus for itself.
+By default, each viewer plays its selected USB stream locally without requesting Android media focus. Turning off **Mix with other apps** opts that viewer into focus coordination. When both participate, Primary’s coordinator chooses one viewer to hold focus and relays changes over the signature-protected service. A standalone viewer with mixing turned off requests focus for itself.
 
 A disconnected or reassigned stream publishes an empty source. Renderers clear old textures and the audio controller invalidates its active generation on source stop. The ordinary external presentation takes an exclusive local lease to avoid a display conflict between the two packages. [Window behavior](window-behavior.md) · [Frame timing](frame-timing.md) · [Threat model](threat-model.md)

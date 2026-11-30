@@ -22,6 +22,8 @@ Until the first ScreenDock XR release is available, you can try the reviewed sou
 
 For a reminder of the workspace controls and gestures, open **Controls → Settings → Help**. If a card stays blank or silent, the troubleshooting guide walks through the connection and the optional input monitor. [Troubleshooting](docs/troubleshooting.md) · [User guide](docs/user-guide.md)
 
+Game audio can play alongside YouTube or other media by default. To have a viewer pause or mute its capture audio when another app takes audio focus, turn off **Controls → Settings → Mix with other apps** in that viewer. [Audio settings](docs/audio.md)
+
 ## Why install Companion?
 
 On XREAL Aura, **ScreenDock XR and ScreenDock XR Companion can show two separate floating inputs in Home Space without entering Full Space**. Install both viewers from the same release and choose **Controls → Open Companion**. Keep both windows visible and assign a different card to each. The input picker identifies cards held by the other viewer. Companion can keep capturing while you focus the other visible window.

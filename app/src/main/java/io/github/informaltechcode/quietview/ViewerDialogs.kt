@@ -221,6 +221,7 @@ internal class ViewerDialogs(
         val content = body()
         section(content, context.getString(R.string.help_viewing_title))
         note(content, context.getString(R.string.help_viewing))
+        note(content, context.getString(R.string.help_audio_mix))
         section(content, context.getString(R.string.help_shortcuts_title))
         for (text in listOf(R.string.help_tap, R.string.help_hold, R.string.help_double_tap,
             R.string.help_move, R.string.help_back)) {

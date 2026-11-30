@@ -61,9 +61,11 @@ internal fun ViewerInstrumentation.inputPanelToneLifecycle() {
             onUi {
                 val play = WindowInspector.getGlobalWindowViews().asReversed()
                     .firstNotNullOf { find(it, "Play test tone") }
+                // Exercise both a requested focus lease and the default mixed output path.
+                audio.mixWithOtherApps = attempt == 1
                 check(audio.selected == null && play.performClick())
             }
-            awaitState("The test tone did not start after obtaining audio focus") {
+            awaitState("The test tone did not start") {
                 (toneTrack.get(audio.testTone) as? AudioTrack)?.playState == AudioTrack.PLAYSTATE_PLAYING
             }
             if (attempt == 1) {

@@ -163,6 +163,7 @@ class ViewerActivity : ComponentActivity() {
             if (::audio.isInitialized && audio.selected == slot) audio.mute()
         }
         audio = AudioPlayback(this, inputs, inputs::stillGranted, ::redraw)
+        audio.mixWithOtherApps = viewerPreferences.getBoolean("mix_with_other_apps", true)
         inputCheck = CheckInputPanel(this, dialogs, inputs, audio)
         pairing = ViewerPairing(this, inputs, layout, dialogs,
             { xr?.available == true && xr?.active == false }, { visible && screenAvailable && !ending },
@@ -883,6 +884,11 @@ class ViewerActivity : ComponentActivity() {
         if (external.isPresenting) dialogs.action(pane, GlassesDisplaySettings.TITLE) {
             dialog.dismiss()
             glassesSettings.show()
+        }
+        dialogs.toggle(pane, getString(R.string.mix_with_other_apps), audio.mixWithOtherApps) { enabled ->
+            viewerPreferences.edit().putBoolean("mix_with_other_apps", enabled).apply()
+            audio.mixWithOtherApps = enabled
+            setAudioChoice(desiredAudioSlot)
         }
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun showTools(enabled: Boolean) {

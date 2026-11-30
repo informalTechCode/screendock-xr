@@ -31,10 +31,10 @@ internal class OutputTone(context: Context, private val attributes: AudioAttribu
     var status = ""
         private set
 
-    fun play(hasMediaFocus: Boolean) {
+    fun play(playImmediately: Boolean) {
         stop()
         val epoch = generation
-        if (hasMediaFocus) start(epoch) else {
+        if (playImmediately) start(epoch) else {
             status = "Waiting for audio focus"
             focus.request { state ->
                 if (generation == epoch) {
@@ -86,7 +86,7 @@ internal class OutputTone(context: Context, private val attributes: AudioAttribu
         }
     }
 
-    fun stop() {
+    fun stop(reason: String = "") {
         generation++
         track?.let { player ->
             routing?.let(player::removeOnRoutingChangedListener)
@@ -96,6 +96,6 @@ internal class OutputTone(context: Context, private val attributes: AudioAttribu
         track = null
         routing = null
         focus.close()
-        status = ""
+        status = reason
     }
 }

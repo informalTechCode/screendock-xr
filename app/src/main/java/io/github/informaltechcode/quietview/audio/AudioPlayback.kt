@@ -49,8 +49,17 @@ class AudioPlayback(
         private set
     @Volatile private var outputGain = 1f
     internal val testTone = OutputTone(context, attributes, handler)
+    @Volatile internal var mixWithOtherApps = true
+
     internal fun playTestTone() {
-        if (!dead && !pausedForFocus && outputGain == 1f && (selected == null || focusGranted)) testTone.play(focusGranted)
+        if (callInterruptsMix()) {
+            testTone.stop("Test tone unavailable during a call")
+            return
+        }
+        val playImmediately = mixWithOtherApps || focusGranted
+        if (!dead && !pausedForFocus && outputGain == 1f && (selected == null || playImmediately)) {
+            testTone.play(playImmediately)
+        }
     }
     internal val routeName get() = try { output.get()?.routedDevice?.productName?.toString() } catch (_: IllegalStateException) { null }
     private var dead = false
@@ -104,16 +113,18 @@ class AudioPlayback(
         }
         var resumeRouteId: Int? = null
         selected = slot
-        status = "Waiting for audio focus"
-        changed()
-        focus.request { action ->
+        if (!mixWithOtherApps) {
+            status = "Waiting for audio focus"
+            changed()
+        }
+        focus.request(mixWithOtherApps) { action ->
             when (action) {
                 AudioManager.AUDIOFOCUS_GAIN, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     val ducked = action == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
                     if (ducked) testTone.stop()
                     setOutputGain(if (ducked) .2f else 1f)
                     if (!focusGranted || pausedForFocus) {
-                        focusGranted = true
+                        focusGranted = !mixWithOtherApps
                         pausedForFocus = false
                         if (allowed(device) && !manager.isMicrophoneMute) startStream(slot, device, mode, resumeRouteId)
                         else mute("Muted · USB audio access unavailable")
@@ -163,7 +174,7 @@ class AudioPlayback(
         haltStream()
         selected = null
         status = reason
-        focus.release()
+        if (mixWithOtherApps) focus.close() else focus.release()
         focusGranted = false
         pausedForFocus = false
         changed()
@@ -185,6 +196,10 @@ class AudioPlayback(
     private fun play(epoch: Int, slot: Int, device: UsbDevice, mode: AudioMode, resumeRouteId: Int?) {
         if (manager?.isMicrophoneMute == true || !allowed(device)) {
             end(epoch, "Muted · USB audio access unavailable")
+            return
+        }
+        if (callInterruptsMix()) {
+            end(epoch, "Muted · call in progress")
             return
         }
         val usbManager = usb
@@ -253,6 +268,10 @@ class AudioPlayback(
                         lastCheck = now
                         if (manager?.isMicrophoneMute == true || !allowed(device)) {
                             end(epoch, "Muted · USB audio access unavailable")
+                            break
+                        }
+                        if (callInterruptsMix()) {
+                            end(epoch, "Muted · call in progress")
                             break
                         }
                         val video = frames.source(slot)?.acquire()
@@ -332,6 +351,10 @@ class AudioPlayback(
     private fun end(epoch: Int, reason: String) {
         handler.post { if (generation.get() == epoch) mute(reason) }
     }
+
+    // Android uses non-normal modes for ringing, calls, communication and call redirection.
+    private fun callInterruptsMix() =
+        mixWithOtherApps && (manager?.mode ?: AudioManager.MODE_NORMAL) != AudioManager.MODE_NORMAL
 
     private fun silence(track: AudioTrack) {
         try {
