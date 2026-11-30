@@ -2,6 +2,9 @@
 
 ScreenDock XR lets you view HDMI sources, such as a laptop or console, on an Android device through USB capture cards. One viewer has up to five input slots. You can switch between feeds, tile them in one window or place them on separate panels in Android XR Full Space.
 
+<a id="support"></a>
+<a href="https://www.buymeacoffee.com/informaltech" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
+
 [![Android checks and builds](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml/badge.svg)](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml)
 
 ![ScreenDock XR tiled output with five synthetic inputs](docs/synthetic-five-inputs.png)
@@ -50,7 +53,3 @@ On a physical Aura puck, an UltraSemi USB3 card delivered 1080p30 MJPEG in Home 
 ScreenDock XR keeps captured video and audio on your device. It has no recording, upload, or telemetry. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Privacy details](PRIVACY.md)
 
 Original code uses the MIT license. The release compliance archive includes the bundled dependencies’ notices. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
-
-## Support
-
-If ScreenDock XR is useful to you, you can [buy me a coffee](https://www.buymeacoffee.com/informaltech).
