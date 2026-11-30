@@ -50,3 +50,7 @@ On a physical Aura puck, an UltraSemi USB3 card delivered 1080p30 MJPEG in Home 
 ScreenDock XR keeps captured video and audio on your device. It has no recording, upload, or telemetry. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Privacy details](PRIVACY.md)
 
 Original code uses the MIT license. The release compliance archive includes the bundled dependencies’ notices. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## Support
+
+If ScreenDock XR is useful to you, you can [buy me a coffee](https://www.buymeacoffee.com/informaltech).
