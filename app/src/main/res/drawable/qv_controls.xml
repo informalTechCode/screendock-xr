@@ -1,0 +1,8 @@
+<!-- SPDX-License-Identifier: MIT -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp" android:height="18dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.7" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M3,7h8 M15,7h6 M3,17h3 M10,17h11 M15,4v6h-4V4z M10,14v6H6v-6z" />
+</vector>

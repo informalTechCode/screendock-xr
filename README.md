@@ -1,0 +1,52 @@
+# ScreenDock XR
+
+ScreenDock XR lets you view HDMI sources, such as a laptop or console, on an Android device through USB capture cards. One viewer has up to five input slots. You can switch between feeds, tile them in one window or place them on separate panels in Android XR Full Space.
+
+[![Android checks and builds](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml/badge.svg)](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml)
+
+![ScreenDock XR tiled output with five synthetic inputs](docs/synthetic-five-inputs.png)
+
+## Install and connect your first input
+
+You’ll need a 64-bit ARM or x86 Android device running Android 10 or later with OpenGL ES 3 and USB host support, a USB Video Class (UVC) capture card that outputs MJPEG or YUY2, and a USB data cable.
+
+Version 0.3.0 introduces the ScreenDock XR name. If the latest release you can access is QuietView v0.2.0, you can try this revision by [building and installing the debug viewer](docs/development.md#build-and-run).
+
+1. Open the latest ScreenDock XR release and expand **Assets**. For your first viewer, download `ScreenDock-XR-<version>-<commit>.apk`. Open the downloaded APK on the phone, tablet or XR puck and choose **Install**. If Android asks, allow the browser or file manager to install it. [GitHub Releases](https://github.com/informalTechCode/screendock-xr/releases) · [Install from a computer or update](docs/user-guide.md#install-or-update)
+2. Connect the laptop or console’s **HDMI output** to the capture card’s **HDMI input**. Plug the card’s **USB output** into the Android device or puck and turn on the source.
+3. Open **ScreenDock XR** and keep it in focus. With one card, the viewer tries it in **Display 1**. With several cards, pick one. Allow Android’s camera and USB access prompts when shown. Leave **Video mode** on **Automatic · balanced** for the first connection.
+4. Once the picture appears, tap it to open **Controls**. Display 1 plays supported card audio automatically. Choose **Audio source** to mute or change feeds. If the viewer stays on the idle screen, tap **Controls → Select input** to pick the card manually.
+
+For a reminder of the workspace controls and gestures, open **Controls → Settings → Help**. If a card stays blank or silent, the troubleshooting guide walks through the connection and the optional input monitor. [Troubleshooting](docs/troubleshooting.md) · [User guide](docs/user-guide.md)
+
+## Why install Companion?
+
+On XREAL Aura, **ScreenDock XR and ScreenDock XR Companion can show two separate floating inputs in Home Space without entering Full Space**. Install both viewers from the same release and choose **Controls → Open Companion**. Keep both windows visible and assign a different card to each. The input picker identifies cards held by the other viewer. Companion can keep capturing while you focus the other visible window.
+
+For a laptop and console, you can listen to both by opening their capture cards in separate viewers. Select a source in each viewer under **Controls → Audio source**. Save both viewers under **Controls → Setups** to restore the card assignments, brightness and each viewer’s audio choice next time. [Saved setups](docs/user-guide.md#save-and-restore-a-setup)
+
+A single app has one Home Space window. It can tile multiple inputs inside that window. To turn several inputs into independently placed floating panels within one app, choose **Enter workspace** to open Full Space. One app can own that workspace and show up to five live panels.
+
+## Choose a workspace
+
+| Setup | What you see |
+| --- | --- |
+| Android phone or tablet | One selected input or a grid of live feeds in an Android app window. |
+| XREAL Aura in Home Space | One system-managed app window per visible viewer. A single feed sets the preferred aspect ratio so the window can fit the picture. ScreenDock XR and Companion can remain visible together. |
+| XREAL Aura in Full Space | Up to five movable and resizable live panels in one app’s native Android XR workspace. |
+| Phone or tablet with external glasses | Movable panels in the glasses and a trackpad on the phone. Use **Move screen** on the phone to place the selected feed. Supported glasses can add rotation-only head tracking, including experimental XREAL Aura support over USB Ethernet. |
+
+With a phone workspace open, choose **Controls → Settings → Glasses display settings** to dim all feeds, see the active output, or request a refresh rate. Hardware controls depend on the connected model. [Adjust your glasses display](docs/user-guide.md#adjust-the-glasses-display-from-your-phone) · [Glasses support matrix](docs/glasses-support.md) · [Window behavior](docs/window-behavior.md)
+
+On a physical Aura puck, an UltraSemi USB3 card delivered 1080p30 MJPEG in Home Space and Full Space. The five-feed image above uses synthetic inputs. Simultaneous multi-card capture and external-glasses tracking still need physical verification. [Capture compatibility](docs/capture-compatibility.md#observed-setups) · [Hardware observations](docs/hardware-test-matrix.md)
+
+## Documentation
+
+- **Setup and help** · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Audio](docs/audio.md) · [USB connections](docs/usb-connections.md)
+- **Compatibility and test results** · [Capture cards and formats](docs/capture-compatibility.md) · [Release verification](docs/first-build-debrief.md) · [Hardware test matrix](docs/hardware-test-matrix.md)
+- **How the app works** · [Architecture](docs/architecture.md) · [Frame timing](docs/frame-timing.md) · [Performance](docs/performance.md) · [Privacy](PRIVACY.md) · [Threat model](docs/threat-model.md)
+- **Build and contribute** · [Development](docs/development.md) · [Testing](docs/testing.md) · [CI and signing](docs/ci-signing.md) · [Contributing](CONTRIBUTING.md) · [Licensing](docs/licensing.md)
+
+ScreenDock XR keeps captured video and audio on your device. It has no recording, upload, or telemetry. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Privacy details](PRIVACY.md)
+
+Original code uses the MIT license. The release compliance archive includes the bundled dependencies’ notices. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

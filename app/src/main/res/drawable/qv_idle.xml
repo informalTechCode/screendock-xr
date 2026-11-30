@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: MIT -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="174dp" android:height="84dp"
+    android:viewportWidth="232" android:viewportHeight="112">
+    <!-- A registration grid behind two offset display planes. -->
+    <path android:strokeColor="#1B242B" android:strokeWidth="0.8"
+        android:pathData="M28,21h176 M15,45h202 M15,69h202 M28,93h176 M44,10v92 M68,5v101 M92,3v106 M116,3v106 M140,3v106 M164,5v101 M188,10v92" />
+    <path android:strokeColor="#46545D" android:strokeWidth="1.2"
+        android:pathData="M24,21h8 M28,17v8 M200,21h8 M204,17v8 M24,93h8 M28,89v8 M200,93h8 M204,89v8" />
+    <path android:fillColor="#192329" android:strokeColor="#657780" android:strokeWidth="1.2"
+        android:pathData="M89,27 L176,13 Q180,12.5 180,17 L180,66 Q180,70 176,71 L89,85 Q85,86 85,81 L85,32 Q85,28 89,27Z" />
+    <path android:fillColor="#202B31" android:strokeColor="@color/viewer_accent" android:strokeWidth="1.6"
+        android:pathData="M58,44 L148,30 Q152,29 152,34 L152,84 Q152,88 148,89 L58,103 Q54,104 54,99 L54,49 Q54,45 58,44Z" />
+    <path android:strokeColor="@color/viewer_accent" android:strokeAlpha="0.48" android:strokeWidth="1.1"
+        android:pathData="M61,58v-7l9,-1.4 M136,39.3l9,-1.4v7 M61,86v8l9,-1.4 M136,82.3l9,-1.4v-8" />
+    <path android:strokeColor="@color/viewer_accent" android:strokeWidth="1.7" android:strokeLineCap="round"
+        android:pathData="M89,69l5,-0.8 M100,67.3l5,-0.8 M111,65.6l5,-0.8" />
+</vector>

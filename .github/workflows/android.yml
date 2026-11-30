@@ -1,0 +1,256 @@
+name: Android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Optional trusted release tag to build and sign from main
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: screendock-xr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SCREENDOCK_XR_VERSION_CODE: ${{ github.run_number }}
+  SCREENDOCK_XR_VERSION_TAG: ${{ inputs.version_tag }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      source_commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate source revision
+        id: source
+        run: bash scripts/verify_ref.sh
+      - uses: gradle/actions/wrapper-validation@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21.0.10
+      - name: Verify pinned Java build
+        run: bash scripts/verify_java.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: 3.12.11
+      - name: Install Android platform and build tools
+        run: bash scripts/install_android_tools.sh platform-tools 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
+      - name: Check repository policy
+        run: |
+          python scripts/verify_repository.py --static
+          python -m unittest discover -s scripts
+      - name: Run unit tests, lint and unsigned release builds
+        run: |
+          ./gradlew --no-daemon --dependency-verification strict \
+            :app:test :app:lintPrimaryRelease :app:lintCompanionRelease \
+            :app:assemblePrimaryRelease :app:assembleCompanionRelease \
+            :app:releaseRuntimeInventory \
+            :app:assemblePrimaryDebugAndroidTest :app:assembleCompanionDebugAndroidTest
+      - name: Verify runtime dependencies and final unsigned viewer APKs
+        run: |
+          python scripts/verify_repository.py --runtime app/build/reports/runtime-dependencies.txt \
+            --report unsigned/software-bill-of-materials.json
+          cp app/build/outputs/apk/primary/release/app-primary-release-unsigned.apk unsigned/primary.apk
+          cp app/build/outputs/apk/companion/release/app-companion-release-unsigned.apk unsigned/companion.apk
+          python scripts/verify_delivery.py --sdk "$ANDROID_SDK_ROOT" \
+            --version-code "$SCREENDOCK_XR_VERSION_CODE" --version-name "$SCREENDOCK_XR_VERSION_NAME" \
+            --primary unsigned/primary.apk --companion unsigned/companion.apk \
+            --report unsigned/unsigned-manifests.json
+          python scripts/source_bundle.py "unsigned/ScreenDock-XR-Source-and-Compliance-$(git rev-parse --short=12 HEAD).tar.gz"
+          (cd unsigned && sha256sum primary.apk companion.apk *.json *.tar.gz > SHA256SUMS.txt)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-screendock-xr-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare a space-bounded Android virtual device
+        run: bash scripts/prepare_ci_avd.sh
+      - name: Run Android instrumentation for both viewer packages
+        uses: ReactiveCircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 34
+          emulator-build: 14214601
+          avd-name: screendock-xr-ci
+          force-avd-creation: false
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            ./gradlew --no-daemon --dependency-verification strict :app:connectedPrimaryDebugAndroidTest :app:connectedCompanionDebugAndroidTest
+            python scripts/check_viewer_pair.py --reset-debug-primary
+      - name: Keep test and lint results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-reports-${{ github.run_attempt }}
+          path: |
+            app/build/test-results/**/*.xml
+            app/build/outputs/androidTest-results/**/*.xml
+            app/build/reports/lint-results*.xml
+            unsigned/software-bill-of-materials.json
+          retention-days: 14
+      - name: Keep checked unsigned inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-viewers
+          path: unsigned/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  sign:
+    needs: checks
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    environment: release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      source_commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Revalidate trusted ref
+        id: source
+        env:
+          SCREENDOCK_XR_CHECKED_COMMIT: ${{ needs.checks.outputs.source_commit }}
+        run: bash scripts/verify_ref.sh sign
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21.0.10
+      - name: Verify pinned Java build
+        run: bash scripts/verify_java.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: 3.12.11
+      - name: Install signing tools
+        run: bash scripts/install_android_tools.sh 'build-tools;36.0.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-viewers
+          path: unsigned
+      - name: Verify and align inputs before signing
+        run: |
+          (cd unsigned && sha256sum --strict --check SHA256SUMS.txt)
+          python scripts/verify_delivery.py --sdk "$ANDROID_SDK_ROOT" \
+            --version-code "$SCREENDOCK_XR_VERSION_CODE" --version-name "$SCREENDOCK_XR_VERSION_NAME" \
+            --primary unsigned/primary.apk --companion unsigned/companion.apk \
+            --report "$RUNNER_TEMP/unsigned-manifests.json"
+          cmp unsigned/unsigned-manifests.json "$RUNNER_TEMP/unsigned-manifests.json"
+          mkdir -p aligned signed
+          signer_tools="$ANDROID_SDK_ROOT/build-tools/36.0.0"
+          "$signer_tools/zipalign" -f -P 16 4 unsigned/primary.apk aligned/primary.apk
+          "$signer_tools/zipalign" -f -P 16 4 unsigned/companion.apk aligned/companion.apk
+      - name: Sign both verified APKs
+        env:
+          ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+        run: |
+          umask 077
+          key_dir="$RUNNER_TEMP/screendock-xr-release-signing"
+          mkdir "$key_dir"
+          trap 'rm -f "$key_dir/release.jks"; rmdir "$key_dir"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > "$key_dir/release.jks"
+          unset ANDROID_RELEASE_KEYSTORE_B64
+          apksigner="$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner"
+          for variant in primary companion; do
+            "$apksigner" sign --ks "$key_dir/release.jks" \
+              --ks-key-alias "$ANDROID_RELEASE_KEY_ALIAS" \
+              --ks-pass env:ANDROID_RELEASE_STORE_PASSWORD --key-pass env:ANDROID_RELEASE_KEY_PASSWORD \
+              --v1-signing-enabled false --v2-signing-enabled true --v4-signing-enabled false \
+              --out "signed/$variant.apk" "aligned/$variant.apk"
+          done
+      - name: Remove temporary keystore
+        if: always()
+        run: |
+          key_dir="$RUNNER_TEMP/screendock-xr-release-signing"
+          if [ -d "$key_dir" ]; then
+            rm -f "$key_dir/release.jks"
+            rmdir "$key_dir"
+          fi
+      - name: Verify signed APKs and assemble delivery files
+        run: bash scripts/package_delivery.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-pending-installation
+          path: delivery/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  install:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Revalidate signed source revision
+        env:
+          SCREENDOCK_XR_CHECKED_COMMIT: ${{ needs.sign.outputs.source_commit }}
+        run: bash scripts/verify_ref.sh
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21.0.10
+      - name: Verify pinned Java build
+        run: bash scripts/verify_java.sh
+      - name: Install Android SDK tools for the emulator
+        run: bash scripts/install_android_tools.sh platform-tools
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-pending-installation
+          path: delivery
+      - name: Verify delivery checksums
+        run: (cd delivery && sha256sum --strict --check SHA256SUMS.txt)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-screendock-xr-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare a space-bounded Android virtual device
+        run: bash scripts/prepare_ci_avd.sh
+      - name: Install and launch both signed viewers together
+        uses: ReactiveCircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
+        with:
+          api-level: 34
+          emulator-build: 14214601
+          avd-name: screendock-xr-ci
+          force-avd-creation: false
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash scripts/smoke_install.sh delivery
+      - name: Publish verified signed delivery to Actions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ScreenDock-XR-signed-${{ github.run_number }}-${{ github.run_attempt }}
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 90

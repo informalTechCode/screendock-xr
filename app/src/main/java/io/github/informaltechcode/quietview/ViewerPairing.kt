@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+package io.github.informaltechcode.quietview
+
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.os.SystemClock
+import io.github.informaltechcode.quietview.capture.InputController
+import io.github.informaltechcode.quietview.capture.InputStatus
+import io.github.informaltechcode.quietview.capture.connectionKey
+import io.github.informaltechcode.quietview.geometry.LayoutStore
+import io.github.informaltechcode.quietview.peer.*
+import io.github.informaltechcode.quietview.setups.*
+import org.json.JSONObject
+
+internal class ViewerPairing(
+    private val activity: Activity,
+    private val inputs: InputController,
+    private val layout: LayoutStore,
+    private val dialogs: ViewerDialogs,
+    private val home: () -> Boolean,
+    private val visible: () -> Boolean,
+    private val tiled: () -> Boolean,
+    private val desiredAudio: () -> Int?,
+    private val playingAudio: () -> Int?,
+    private val setAudio: (Int?) -> Unit,
+    private val setLayout: (ViewerSetup) -> Unit,
+    private val requestCamera: () -> Unit,
+    private val redraw: () -> Unit,
+) : PeerHost {
+    val peer = PeerLink(activity, redraw)
+    private val companion = isCompanion(activity.packageName)
+    private val hints = mutableMapOf<Int, SavedInput>()
+    private var prepareUntil = 0L
+    private var preparing: Boolean
+        get() = SystemClock.elapsedRealtime() < prepareUntil
+        set(value) { prepareUntil = if (value) SystemClock.elapsedRealtime() + 45_000 else 0 }
+    val restoring get() = preparing || PeerSession.pendingRestore || jobs.isNotEmpty()
+    private val jobs = ArrayDeque<Pair<SavedInput, String>>()
+    private var awaitingOwnerSince = 0L
+    private var waitingForCamera = false
+    private val heldStatuses = setOf(InputStatus.PERMISSION, InputStatus.OPENING, InputStatus.ACTIVE)
+    val menus = SetupMenus(dialogs, SetupLibrary(activity), peer, companion, home, visible, ::saved,
+        { inputs.rescan(); inputs.devices }, inputs::name, ::restore)
+
+    fun show() {
+        PeerSession.host = this
+        peer.start()
+        PeerSession.deliver()
+    }
+
+    fun hide() {
+        jobs.clear()
+        waitingForCamera = false
+        preparing = false
+        if (PeerSession.host === this) { PeerSession.host = null; PeerSession.clear() }
+        peer.stop()
+    }
+
+    fun tick() {
+        peer.poll()
+        if (jobs.isEmpty() || preparing || waitingForCamera || inputs.slots.any { it.status == InputStatus.PERMISSION }) return
+        val (input, key) = jobs.first()
+        fun waitForWindow() {
+            val notice = "Tap ${activity.getString(R.string.app_name)} to approve this input"
+            if (inputs.slots[input.plane.slot].detail != notice) inputs.setupNotice(input.plane.slot, notice)
+        }
+        if (activity.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (activity.hasWindowFocus()) { waitingForCamera = true; requestCamera() }
+            else waitForWindow()
+            return
+        }
+        val device = inputs.devices.firstOrNull { it.connectionKey == key }
+        // The last status reply can precede the remote viewer's confirmed release.
+        if (device != null && peer.owner(key)) {
+            val now = SystemClock.elapsedRealtime()
+            if (awaitingOwnerSince == 0L) awaitingOwnerSince = now
+            if (now - awaitingOwnerSince < 2_000L) return
+        }
+        awaitingOwnerSince = 0L
+        if (device != null && !inputs.stillGranted(device) && !activity.hasWindowFocus()) { waitForWindow(); return }
+        jobs.removeFirst()
+        if (matches(device, input) && !peer.owner(key)) {
+            inputs.select(input.plane.slot, requireNotNull(device), input.mode)
+        } else setMissing(input, if (device == null) "Missing card" else "Card unavailable")
+    }
+
+    fun cameraResult(approved: Boolean) {
+        waitingForCamera = false
+        if (!approved) {
+            jobs.forEach { (input, _) -> setMissing(input, "Camera access denied") }
+            jobs.clear()
+        }
+    }
+
+    fun forget(slot: Int) {
+        hints.remove(slot)
+        jobs.removeAll { it.first.plane.slot == slot }
+    }
+
+    private fun setMissing(input: SavedInput, reason: String) {
+        inputs.setupNotice(input.plane.slot, "$reason · ${input.card?.title.orEmpty()}")
+    }
+
+    private fun matches(device: UsbDevice?, saved: SavedInput) = device != null &&
+        saved.card?.let { it.vendor == device.vendorId && it.product == device.productId } == true
+
+    private fun saved(): ViewerSetup {
+        val rows = layout.visible.map { p ->
+            val slot = inputs.slots[p.slot]
+            val device = slot.device
+            val remembered = hints[p.slot]
+            val model = device?.let {
+                CardModel(it.vendorId, it.productId, it.productName?.let(::cleanName).orEmpty().ifBlank { "USB capture card" },
+                    inputs.devices.count { other -> other.vendorId == it.vendorId && other.productId == it.productId } > 1)
+            } ?: remembered?.card
+            SavedInput(p, model, if (device == null) remembered?.mode else slot.preference)
+        }
+        return ViewerSetup(rows, desiredAudio(), tiled())
+    }
+
+    override fun status() = JSONObject().put("visible", true).put("home", home()).put("held", JSONObject().apply {
+        for (slot in inputs.slots) if (slot.status in heldStatuses) slot.device?.let { put(it.connectionKey, slot.index) }
+    })
+
+    override fun availableForRestore() = home() && !preparing
+    override fun snapshot() = saved().encode().put("playing", playingAudio() ?: -1)
+
+    private fun restore(local: JSONObject, other: JSONObject?) {
+        if (preparing) return
+        if (other == null) {
+            prepareRestore(local) { if (visible()) applyRestore(local) }
+            return
+        }
+        if (!home() || !peer.connected) return problem()
+        val before = JSONObject().put("setup", saved().encode())
+            .put("keys", JSONObject().apply {
+                for (slot in inputs.slots) if (slot.status in heldStatuses) {
+                    slot.device?.let { put(slot.index.toString(), it.connectionKey) }
+                }
+            })
+        preparing = true
+        peer.request("stage", other) { result ->
+            if (!visible()) return@request
+            if (result == null) { preparing = false; problem(); return@request }
+            prepareRestore(local) {
+                if (visible()) peer.request("commit", JSONObject().put("transaction", other.getString("transaction"))) { ack ->
+                    if (visible()) {
+                        preparing = false
+                        if (ack == null) { applyRestore(before); problem() } else {
+                            applyRestore(local)
+                            if (!peer.status.optBoolean("visible") && !peer.launch()) problem()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun problem() = dialogs.message("Paired restore interrupted", "Check both viewers in Home Space and load the setup again.")
+
+    override fun prepareRestore(data: JSONObject, ready: () -> Unit) {
+        val setup = ViewerSetup.decode(data.getJSONObject("setup"))
+        val keys = data.getJSONObject("keys")
+        preparing = true
+        jobs.clear()
+        setAudio(null)
+        for (slot in inputs.slots) {
+            val saved = setup.inputs.find { it.plane.slot == slot.index }
+            val keep = slot.play != null && saved != null && slot.device?.connectionKey == keys.optString(slot.index.toString()) &&
+                slot.preference == saved.mode
+            if (!keep && slot.status != InputStatus.EMPTY) inputs.stop(slot.index)
+        }
+        inputs.afterReleases(ready)
+    }
+
+    override fun applyRestore(data: JSONObject) {
+        preparing = false
+        awaitingOwnerSince = 0L
+        if (!visible()) return
+        val setup = ViewerSetup.decode(data.getJSONObject("setup"))
+        val keys = data.getJSONObject("keys")
+        hints.clear()
+        hints.putAll(setup.inputs.associateBy { it.plane.slot })
+        jobs.clear()
+        layout.replace(setup.inputs.map { it.plane })
+        setLayout(setup)
+        for (row in setup.inputs) {
+            val index = row.plane.slot
+            val key = keys.optString(index.toString())
+            if (key.isNotEmpty()) {
+                if (inputs.slots[index].play == null || inputs.slots[index].device?.connectionKey != key) jobs.addLast(row to key)
+            } else if (row.card != null) {
+                val missing = data.optJSONArray("missing")
+                val reason = if ((0 until (missing?.length() ?: 0)).any { missing?.optInt(it) == index }) "Missing card" else "Unassigned"
+                setMissing(row, reason)
+            }
+        }
+        setAudio(setup.audioSlot)
+        redraw()
+    }
+
+    fun changeAudio(slot: Int?) = setAudio(slot)
+}

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sh text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.properties text eol=lf
+LICENSES/Apache-2.0.txt whitespace=-blank-at-eof

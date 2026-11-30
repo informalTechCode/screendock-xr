@@ -1,0 +1,45 @@
+# Architecture
+
+## App and input ownership
+
+The Gradle app shares stock Android views and one Kotlin/native implementation between Primary and Companion. `ViewerActivity` owns the visible controller. `InputController` owns one serial worker per input and publishes immutable source references to the renderers. The generation and actual USB membership guard delayed callbacks. Capture is stopped when the app leaves visible use or the screen locks. An unfocused but visible Activity continues normally where Android permits it.
+
+The focused Activity waits for the available capture-card list to stay stable for 1.5 seconds. It tries the sole available card or opens a first-display picker for several. The picker updates as the inventory changes. Both paths use the same Camera and USB permission flow. Each display slot has its own device, request generation, requested video mode and active session. Changing a source invalidates its pending permission result and render source before the worker releases the old stream.
+
+## Capture and display
+
+```mermaid
+flowchart LR
+    Card[Authorized USB capture card] --> UVC[UVC transport and frame assembly]
+    UVC --> Decode[Decode or YUY2 conversion path]
+    Decode --> Frame[Latest complete frame per display]
+    Frame --> Android[Android single feed or tiles]
+    Frame --> XR[Android XR live panels]
+    Frame --> Glasses[Secure external presentation]
+    Card --> UAC[Selected UAC PCM stream]
+    UAC --> Track[Android AudioTrack and output route]
+```
+
+The native module borrows an Android-authorized `UsbDeviceConnection` file descriptor and owns a close-on-exec duplicate. It probes UVC formats, claims the selected stream, and handles USB bulk and isochronous reads. It first attempts an ordinary claim. When the known Android class driver owns the selected streaming interface, it can atomically hand that interface to ScreenDock XR using an exact driver match. For a verified single-stream UVC function, orderly close can re-probe the associated control interface to restore the kernel’s paired video interfaces. The selected audio source opens a separate authorized file description for its own completion queue and interface ownership. See [audio](audio.md) and [capture compatibility](capture-compatibility.md).
+
+All output paths read the same per-input decoded frames. Ordinary Android uses one GLES surface for a selected feed or a tile layout. Glasses use a secure `Presentation` with one scene, direct 3D plane transforms, and optional SBS. Android XR uses SceneCore view panels and the installed compositor. Each native panel has a separate presentation surface. The Home Space Activity doubles as the Full Space controller.
+
+`SceneRenderer` applies each display’s brightness as an RGB multiplier after sampling a bitmap or converting YUY2. Aura enlargement scales the displayed panel around its existing center. The layout keeps its original size for restoration. **Controls → Settings → Help** provides offline instructions. Developer tools is off by default and stored in each viewer’s private preferences. Turning it on reveals the input monitor, capture statistics and the text-clarity and audio-buffer switches. `CheckInputPanel` reads live transport and decode counters and selected-audio statistics. Its short test tone plays locally through an Android media `AudioTrack`.
+
+## What survives a restart
+
+| State | Where it lives |
+| --- | --- |
+| Current slot membership, panel size and pose, aspect lock, display name, brightness and Home Space aspect preference | `LayoutStore` uses each viewer’s private preferences. Existing layouts default to full brightness and an empty name. |
+| Named setups | `SetupLibrary` saves the configured displays, tiled view, audio choice, USB vendor/product IDs and model hints, and preferred format, dimensions and frame interval. Each viewer owns its single-viewer setups. Primary stores paired setups created from either viewer. |
+| Current card assignments and temporary mode trials | Each viewer holds its USB attachment keys, active sessions, trial modes and rollback state in memory. Restore matches a saved card model to currently attached devices and asks the user to resolve ambiguous assignments. |
+
+## Coordination and shutdown
+
+`PeerLink` binds explicitly to the matching installed viewer’s `ViewerPeerService`. Debug and release use separate sibling package names. A signature permission protects each service, and the receiver checks the sender UID against the expected same-signed sibling. The service exchanges card ownership, setup metadata and audio choices. Each viewer opens its own USB connection and renders its own frames.
+
+For a paired restore, `ViewerPairing` stages the requested setup, releases conflicting sessions and commits the assignments. USB attachment keys remain in a short-lived transaction. Each viewer rechecks the device and grant before opening its assigned card. Each restores its own selected audio source or mute setting.
+
+For simultaneous playback, Primary’s focus coordinator chooses one participating viewer to hold Android media focus. The other viewer receives focus changes through the same signature-protected service. Each viewer decodes and plays its own USB audio locally. A standalone viewer requests focus for itself.
+
+A disconnected or reassigned stream publishes an empty source. Renderers clear old textures and the audio controller invalidates its active generation on source stop. The ordinary external presentation takes an exclusive local lease to avoid a display conflict between the two packages. [Window behavior](window-behavior.md) · [Frame timing](frame-timing.md) · [Threat model](threat-model.md)
