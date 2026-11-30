@@ -10,7 +10,7 @@ ScreenDock XR lets you view HDMI sources, such as a laptop or console, on an And
 
 You’ll need a 64-bit ARM or x86 Android device running Android 10 or later with OpenGL ES 3 and USB host support, a USB Video Class (UVC) capture card that outputs MJPEG or YUY2, and a USB data cable.
 
-Version 0.3.0 introduces the ScreenDock XR name. If the latest release you can access is QuietView v0.2.0, you can try this revision by [building and installing the debug viewer](docs/development.md#build-and-run).
+Until the first ScreenDock XR release is available, you can try the reviewed source by building and installing the debug viewer. [Build and run](docs/development.md#build-and-run)
 
 1. Open the latest ScreenDock XR release and expand **Assets**. For your first viewer, download `ScreenDock-XR-<version>-<commit>.apk`. Open the downloaded APK on the phone, tablet or XR puck and choose **Install**. If Android asks, allow the browser or file manager to install it. [GitHub Releases](https://github.com/informalTechCode/screendock-xr/releases) · [Install from a computer or update](docs/user-guide.md#install-or-update)
 2. Connect the laptop or console’s **HDMI output** to the capture card’s **HDMI input**. Plug the card’s **USB output** into the Android device or puck and turn on the source.

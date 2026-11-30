@@ -30,7 +30,7 @@ The owner maintains an access-controlled recovery copy of the RSA-4096 signing k
 
 In the directory containing the downloaded files, run `sha256sum --check SHA256SUMS.txt` on Linux or use `Get-FileHash -Algorithm SHA256 <file>` on Windows and compare each result with the listed digest. To verify an APK’s signing certificate, run `apksigner verify --verbose --print-certs --min-sdk-version 24 <apk>` using Android build-tools 36.0.0. Compare the reported SHA-256 certificate digest with the pinned certificate. The minimum version in that command exercises the v2 signature block. The viewer itself requires Android 10.
 
-Install with `adb install -r <apk>` on a developer-connected device. CI uses its workflow run number as the version code for both packages. A rerun keeps the same code and revision. Updates need the same package ID and signing identity and an acceptable version code. Keep the matching APKs, hashes and compliance bundle together for each release.
+Install with `adb install -r <apk>` on a developer-connected device. CI uses 31 plus its Android workflow run number as the version code for both packages. The first run in this repository uses code 32, following the last run in the previous repository. A rerun keeps the same code and revision. Updates need the same package ID and signing identity and an acceptable version code. Keep the matching APKs, hashes and compliance bundle together for each release.
 
 ## Publish a verified release
 

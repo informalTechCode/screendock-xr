@@ -42,5 +42,8 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'commit=%s\n' "$source_commit" >> "$GITHUB_OUTPUT"
 fi
 if [[ -n "${GITHUB_ENV:-}" ]]; then
+  # The legacy Android workflow reached version code 31 before the repository moved.
+  [[ "${GITHUB_RUN_NUMBER:-}" =~ ^[1-9][0-9]*$ ]]
+  printf 'SCREENDOCK_XR_VERSION_CODE=%s\n' "$((31 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
   printf 'SCREENDOCK_XR_VERSION_NAME=%s\n' "$version_name" >> "$GITHUB_ENV"
 fi

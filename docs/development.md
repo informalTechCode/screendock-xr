@@ -25,7 +25,7 @@ python -m unittest discover -s scripts
 
 Debug APKs use `.debug` package IDs and are placed under `app/build/outputs/apk/<variant>/debug/`. To try the primary viewer from source, connect an unlocked test device with USB debugging enabled and run `./gradlew :app:installPrimaryDebug`. Use `:app:installCompanionDebug` for the second viewer. They can run alongside signed production builds.
 
-Local release APKs are unsigned. After the release build, run the following commands from the repository root with Python 3.12. Replace `SDK_PATH` with the Android SDK directory. The example uses the default local version code. If you passed `-PscreenDockXrVersionCode=<code>`, use that code below. CI uses its run number. The release verifier checks both final manifests, DEX privacy restrictions, native libraries and 16 KiB alignment. [Production signing and release](ci-signing.md)
+Local release APKs are unsigned. After the release build, run the following commands from the repository root with Python 3.12. Replace `SDK_PATH` with the Android SDK directory. The example uses the default local version code. If you passed `-PscreenDockXrVersionCode=<code>`, use that code below. CI adds 31 to its Android workflow run number to continue the version codes from the previous repository. The release verifier checks both final manifests, DEX privacy restrictions, native libraries and 16 KiB alignment. [Production signing and release](ci-signing.md)
 
 ```sh
 python scripts/verify_repository.py --runtime app/build/reports/runtime-dependencies.txt --report out/software-bill-of-materials.json
