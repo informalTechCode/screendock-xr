@@ -2,7 +2,7 @@
 
 ## Memory and rendering work
 
-Each source can reserve up to the descriptor-derived capture budget. The shared staging limit is 224 MiB across the app, accounting for the native assembly, two encoded work slots, up to three decoded ownership slots, and a transfer allowance. Platform JPEG internals, graphics textures and XR or EGL swapchains add memory outside this budget.
+Each viewer process has a 224 MiB capture budget shared across its inputs. Reservations account for the maximum frame size from USB descriptors and negotiation, native assembly, two encoded work slots, up to three decoded ownership slots and a transfer allowance. Platform JPEG internals, graphics textures and XR or EGL swapchains add memory outside this budget. When testing three Home Space viewers, collect memory and frame counters for each package. The viewers share the puck’s USB bandwidth and thermal limits.
 
 The renderer uploads a texture on frame change. YUY2 uses a packed texture and a shader for color conversion. MJPEG uses Android’s JPEG decoder into reusable Bitmap storage, then a direct GL upload. One mesh and shader program serve each GLES destination. The ordinary glasses workspace shares one render engine and one per-source texture across eyes. The Android XR compositor produces the final spatial view, using one app-owned surface per live panel.
 

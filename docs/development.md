@@ -15,21 +15,21 @@ sdkmanager platform-tools 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.
 On Windows substitute `.\gradlew.bat` for `./gradlew`. Use Python 3.12 for the repository policy and packaging scripts if you want to match CI.
 
 ```sh
-./gradlew --dependency-verification strict :app:assemblePrimaryDebug :app:assembleCompanionDebug
-./gradlew --dependency-verification strict :app:test :app:lintPrimaryRelease :app:lintCompanionRelease
-./gradlew --dependency-verification strict :app:assemblePrimaryRelease :app:assembleCompanionRelease :app:releaseRuntimeInventory
-./gradlew --dependency-verification strict :app:connectedPrimaryDebugAndroidTest :app:connectedCompanionDebugAndroidTest
+./gradlew --dependency-verification strict :app:assemblePrimaryDebug :app:assembleCompanionDebug :app:assembleCompanion2Debug
+./gradlew --dependency-verification strict :app:test :app:lintPrimaryRelease :app:lintCompanionRelease :app:lintCompanion2Release
+./gradlew --dependency-verification strict :app:assemblePrimaryRelease :app:assembleCompanionRelease :app:assembleCompanion2Release :app:releaseRuntimeInventory
+./gradlew --dependency-verification strict :app:connectedPrimaryDebugAndroidTest :app:connectedCompanionDebugAndroidTest :app:connectedCompanion2DebugAndroidTest
 python scripts/verify_repository.py --static
 python -m unittest discover -s scripts
 ```
 
-Debug APKs use `.debug` package IDs and are placed under `app/build/outputs/apk/<variant>/debug/`. To try the primary viewer from source, connect an unlocked test device with USB debugging enabled and run `./gradlew :app:installPrimaryDebug`. Use `:app:installCompanionDebug` for the second viewer. They can run alongside signed production builds.
+Debug APKs use `.debug` package IDs and are placed under `app/build/outputs/apk/<variant>/debug/`. To try the primary viewer from source, connect an unlocked test device with USB debugging enabled and run `./gradlew :app:installPrimaryDebug`. Use `:app:installCompanionDebug` for the second viewer and `:app:installCompanion2Debug` for the third. They can run alongside signed production builds.
 
-Local release APKs are unsigned. After the release build, run the following commands from the repository root with Python 3.12. Replace `SDK_PATH` with the Android SDK directory. The example uses the default local version code. If you passed `-PscreenDockXrVersionCode=<code>`, use that code below. CI adds 31 to its Android workflow run number to continue the version codes from the previous repository. The release verifier checks both final manifests, DEX privacy restrictions, native libraries and 16 KiB alignment. [Production signing and release](ci-signing.md)
+Local release APKs are unsigned. After the release build, run the following commands from the repository root with Python 3.12. Replace `SDK_PATH` with the Android SDK directory. The example uses the default local version code. If you passed `-PscreenDockXrVersionCode=<code>`, use that code below. CI adds 31 to its Android workflow run number to continue the version codes from the previous repository. The release verifier checks all three final manifests, DEX privacy restrictions, native libraries and 16 KiB alignment. [Production signing and release](ci-signing.md)
 
 ```sh
 python scripts/verify_repository.py --runtime app/build/reports/runtime-dependencies.txt --report out/software-bill-of-materials.json
-python scripts/verify_delivery.py --sdk "SDK_PATH" --version-code 1 --version-name 0.3.0 --primary app/build/outputs/apk/primary/release/app-primary-release-unsigned.apk --companion app/build/outputs/apk/companion/release/app-companion-release-unsigned.apk --report out/unsigned-manifests.json
+python scripts/verify_delivery.py --sdk "SDK_PATH" --version-code 1 --version-name 0.3.0 --primary app/build/outputs/apk/primary/release/app-primary-release-unsigned.apk --companion app/build/outputs/apk/companion/release/app-companion-release-unsigned.apk --companion2 app/build/outputs/apk/companion2/release/app-companion2-release-unsigned.apk --report out/unsigned-manifests.json
 ```
 
 ## Choose a test device

@@ -2,18 +2,19 @@
 
 ## Install or update
 
-Both viewers run on Android 10 or later with a 64-bit ARM or x86 Android system and OpenGL ES 3. USB host support is required to capture video. A phone or tablet can show the picture on its own screen. Glasses are optional.
+All three viewers run on Android 10 or later with a 64-bit ARM or x86 Android system and OpenGL ES 3. USB host support is required to capture video. A phone or tablet can show the picture on its own screen. Glasses are optional.
 
 | APK under release **Assets** | App in the launcher | When to use it |
 | --- | --- | --- |
 | `ScreenDock-XR-<version>-<commit>.apk` | ScreenDock XR | Start here for one viewer with up to five inputs. |
-| `ScreenDock-XR-Companion-<version>-<commit>.apk` | ScreenDock XR Companion | Install alongside the first viewer for a second window in Aura Home Space or supported Android multi-window. Use the same release for both. |
+| `ScreenDock-XR-Companion-<version>-<commit>.apk` | ScreenDock XR Companion | Install alongside the first viewer for a second window in Aura Home Space or supported Android multi-window. |
+| `ScreenDock-XR-Companion-2-<version>-<commit>.apk` | ScreenDock XR Companion 2 | Install for a third independent Home Space window. |
 
 **Install on Android**
 
 1. Open the ScreenDock XR release on the Android device. Expand **Assets** and download the APK from the table above. The version and commit in the real filename identify the build. [GitHub Releases](https://github.com/informalTechCode/screendock-xr/releases)
 2. Open the APK from **Downloads**. If prompted, follow Android’s settings link to allow installation from the browser or file manager that opened the APK. Return to the installer and tap **Install**, then **Open**. Android and device management settings can affect which installation options appear.
-3. For two viewers, repeat with the Companion APK from the same release. Each viewer keeps its own USB grants and saved layout.
+3. For three windows, repeat with the Companion and Companion 2 APKs from the same release. Each viewer keeps its own USB grants and saved layout.
 
 **Install from a computer**
 
@@ -26,23 +27,25 @@ adb install -r "downloaded-filename.apk"
 
 **Update an existing installation**
 
-Open the newer release APK for each installed viewer and choose **Update**, or use the same ADB install command. The release packages retain the original QuietView IDs (`io.github.informaltechcode.quietview` and `io.github.informaltechcode.quietview.companion`). Installing over the corresponding release preserves its local setups. Uninstalling a viewer erases its saved data, including paired setups stored in the primary viewer. If Android rejects the update, check the version and signing certificate first. The release includes `SHA256SUMS.txt` for checking the downloaded files. [Verify the APK and certificate](ci-signing.md#verify-and-install-an-artifact)
+Open the newer release APK for each installed viewer and choose **Update**, or use the same ADB install command. The release application IDs are `io.github.informaltechcode.quietview`, `io.github.informaltechcode.quietview.companion`, and `io.github.informaltechcode.quietview.companion2`. Installing over the corresponding release preserves its local setups. Uninstalling a viewer erases its saved data, including paired setups stored in the primary viewer. If Android rejects the update, check the version and signing certificate first. The release includes `SHA256SUMS.txt` for checking the downloaded files. [Verify the APK and certificate](ci-signing.md#verify-and-install-an-artifact)
 
 ## Connect video
 
 Use a USB Video Class (UVC) capture card with an HDMI input and a USB data connection. Connect the HDMI cable from the source’s output to the card’s input. Connect the card’s USB data side to the Android device or Aura puck, directly or through a compatible hub. Power on the source and select an active HDMI output. An HDMI adapter intended to send video *out of* a phone does not act as a capture input.
 
 1. Open the viewer and keep it focused. It waits for the list of detected cards to stay the same for about 1.5 seconds, giving cards on a hub time to appear. A new viewer session tries the only detected card in **Display 1**, or in the first configured display if you removed Display 1. This also works when you plug in the first card after opening the viewer.
-2. If several cards are available, ScreenDock XR asks which one to use for Display 1. Cancel to make the choice later in **Controls → Display 1 → Select input**. The picker labels cards held by the other compatible viewer. Two display slots are available initially. Attach and assign identical cards one at a time if you need to tell them apart.
+2. If several cards are available, ScreenDock XR asks which one to use. To choose later, cancel and tap **Select input** on the empty display. You can leave the picker open while you connect a card. A busy card shows which display or viewer is using it. To move that card, open **Controls** on its current display and choose **Stop**. Two display slots are available initially. Attach and assign identical cards one at a time if you need to tell them apart.
 3. Approve Camera if Android requests it. Android uses that permission for external USB video. Approve the separate USB access prompt for the card if it appears. An existing USB grant can skip the second prompt.
-4. Wait for the first complete frame. The viewer uses **Automatic · balanced** for a new input. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. Automatic can use other advertised rates.
+4. Wait for the first complete frame. The viewer uses **Automatic · balanced** for a new input and prefers 1920 × 1080 at 30 fps when available. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. Automatic can use other advertised rates. [Video mode selection](capture-compatibility.md)
 5. Choose **Done** to close the menu. Tap anywhere in the live preview to get back to Controls. The Android Menu key also opens it on devices that expose one.
 
-The **Capture input** section in Controls shows **Receiving video** when a live feed is ready. With Developer tools enabled, it shows the active format, dimensions, nominal frame rate and USB speed. Choose **Stop** to close a source while keeping the display slot. To remove the slot, choose **Display settings → Remove Display N**. The automatic attempt runs once in a viewer session. Use **Select input** to retry after denial, stop, unplug, lock or backgrounding.
+The **Capture input** section in Controls shows **Receiving video** when a live feed is ready. With Developer tools enabled, it shows the active format, dimensions, nominal frame rate and USB speed. Choose **Stop** to close a source while keeping the display slot. To remove the slot, open **Display settings**, choose **Remove** followed by the display’s name, then confirm **Remove display**.
+
+When the device locks or Android backgrounds the viewer, capture pauses. Unlock and return to the viewer with the cards still connected. Each display reopens its previous card and uses the same video mode when available. In Full Space, the panels return at their saved positions and sizes relative to the workspace. On a phone, the external workspace reopens when Android makes the same secure display available. If you stopped an input, reconnected its card, or lost USB access, use **Select input** to start it again.
 
 ## Find help and check a live input
 
-Open **Controls → Settings → Help** for an offline guide to workspace shortcuts. In Full Space, tap a picture for display settings, hold for Quick Settings and double-tap to enlarge or restore it. Grab the handle to move a panel or drag the border to resize. **Recenter** arranges the panels ahead of you. **Done** dismisses settings. **Back** returns to Home Space. On devices with a Menu key, press it to open Controls.
+Open **Controls → Settings → Help** for an offline guide to workspace shortcuts. In the regular viewer, Android **Back** takes you from Help to Settings and from Settings to Controls. In Full Space, tap a picture for display settings, hold for Quick Settings and double-tap to enlarge or restore it. Grab the handle to move a panel or drag the border to resize. **Recenter** arranges the panels ahead of you. **Done** dismisses settings. **Back** returns to Home Space. On devices with a Menu key, press it to open Controls.
 
 For a stalled or silent input, select its display tab, open **Controls → Settings**, turn on **Developer tools** and choose **Check input**. Developer tools starts off and the viewer remembers your choice. ScreenDock XR and Companion each have their own setting. The panel follows the card from USB discovery and permission through the first frame. Compare the negotiated mode’s nominal rate with the measured **incoming** and **decoded** rates. Incoming counts complete frames from the card. Decoded counts frames the viewer prepared for display. Give the counters a moment to sample after changing sources.
 
@@ -50,27 +53,35 @@ For a stalled or silent input, select its display tab, open **Controls → Setti
 
 If a dongle struggles with a video mode, review the suggested format and frame rate, then choose **Try lower-bandwidth mode**. ScreenDock XR estimates demand from the modes the card advertises and favors keeping motion smooth. Trying the suggestion reopens that display. Use **Restore previous mode** to undo a successful trial. A failed start or a trial that never supplies a decoded frame triggers one rollback attempt. [Dongle troubleshooting](usb-connections.md#when-a-card-is-missing-through-a-dongle)
 
+## Record a feed
+
+Open **Controls → Settings**, turn on **Developer tools**, then enable **Allow screen recording**. Return to the picture and start Android’s screen recorder. For a multi-window demo, enable the switch in each viewer you want to include. The recorder captures the display it is recording. A phone showing the workspace trackpad records that trackpad.
+
+This setting also lets screenshots and screen sharing include the viewer. Capture-card audio stays protected from internal audio recording. The setting stays on in that viewer until you turn off **Allow screen recording** or **Developer tools**. Both switches start off. [Screen capture and privacy](../PRIVACY.md)
+
 ## Choose and troubleshoot audio
 
-Display 1 is the default. After your selected card supplies a complete video frame, ScreenDock XR attempts to play its supported USB audio. Capture cards usually receive audio through the same HDMI signal. Check that your source sends audio over HDMI, and use **Controls → Audio source** to mute, select another eligible live display, or restore **Display 1 (automatic)**. Android controls the playback device and media volume. See [audio controls and diagnostics](audio.md) if you see video and hear silence.
+Display 1 is the default. After your selected card supplies a complete video frame, ScreenDock XR attempts to play its supported USB audio. Capture cards usually receive audio through the same HDMI signal. Check that your source sends audio over HDMI, and use **Controls → Audio source** to mute, select another eligible live display, or restore **Display 1 (automatic)**. If you name Display 1 *Console*, its audio option reads **Console (automatic)**. Android controls the playback device and media volume. See [audio controls and diagnostics](audio.md) if you see video and hear silence.
 
-## Add a second feed or viewer
+## Add feeds and Home Space windows
 
 Choose another display tab or **Add display**, then repeat **Select input** with a different card. Choose **Tile feeds** to display live inputs together. **Single feed** returns to the selected display. For independently positioned floating panels on Aura, enter Full Space instead. A display slot represents one USB source, so a splitter carrying the same source image does not create independent desktops.
 
-On Aura in Home Space, choose **Controls → Open Companion** or **Open ScreenDock XR** to bring the other viewer forward. Keep both windows visible and assign each its own card. Each app requests its own USB grants. A fully backgrounded viewer may release its capture. Install a matching release of both viewers for ownership labels and paired setups. [Window behavior](window-behavior.md#android-xr-home-space-and-full-space)
+On the Aura puck, stay in **Home Space**. Open ScreenDock XR and choose **Controls → Open Companion**. From either window, choose **Controls → Open Companion 2**. You can also open each viewer from the app launcher. In each window, use **Controls → Select input** to assign a different card, grant access, and place the window with the system handle. Keep all three windows visible for concurrent capture. The picker names the viewer using a busy card. [Window behavior](window-behavior.md#android-xr-home-space-and-full-space)
+
+To bring those feeds into one workspace, choose **Controls → Enter workspace** in the viewer you want to keep. In the **Enter Workspace?** dialog, **Cancel** keeps the other viewers and their feeds running. **Enter Workspace** closes the other open ScreenDock viewers from the same build and releases their cards. Choose a display tab or **Add display**, then **Select input** for each card you want to use here. Allow USB access if Android asks. After returning to Home Space, you can reopen the other viewers from **Controls**.
 
 ## Save and restore a setup
 
 1. Choose **Display settings → Name input** for each display and enter a recognizable name, such as *Laptop* or *Console*. Set its video mode, picture framing and brightness. For Full Space, place each panel at its intended position and size.
-2. In **Controls → Setups**, choose **Save this viewer** and name the setup. With both viewers visible in Aura Home Space, choose **Save both viewers** to save a pair. ScreenDock XR stores the paired setup. Either viewer can initiate the restore. The pair remembers the audio source or **Muted** for each viewer independently.
+2. In **Controls → Setups**, choose **Save this viewer** and name the setup. With Primary and the original Companion visible in Aura Home Space, choose **Save Primary and Companion** to save those two windows as a pair. ScreenDock XR stores the pair. Either participant can restore it. Use **Save this viewer** in Companion 2 for its own layout. The pair remembers the audio source or **Muted** for each viewer independently.
 3. Load a setup and review the assignments before applying it. Plug in any missing card and resolve ambiguous matches in the picker. Identical cards may need manual identification after a reconnect. Android can ask for permission again. Full Space positions are relative to the workspace origin. Android manages Home Space window positions.
 4. Use the setup menu to rename or delete a saved entry. Updating a viewer from an older build preserves its current layout. Displays start at 100% picture brightness.
 
 ## Place floating panels or use glasses
 
 - **Aura with an Android XR puck.** A single feed in Home Space requests the picture’s aspect ratio. To resize both dimensions freely, tap the picture and choose **Display settings → Allow free window resizing**. Choose **Controls → Enter workspace** for one panel per active feed. Grab a panel’s move handle to place it, or drag its border to resize. The settings controller has its own handles for repositioning it and enlarging its buttons and text. Press **Back** or choose **Return to Home Space** to leave Full Space.
-- **Phone with external glasses.** Connect the glasses through a setup that provides a secure Android external display and simultaneous USB data. Choose **Controls → Open external workspace** and select the display. Look in the glasses for your live screens. On the phone, tap **Move screen** and slide a finger on the trackpad to place the selected screen. Use **Closer** or **Farther** to adjust depth, then tap **Done moving**. You can also drag a screen by its top grip and resize it from the lower-right handle. [Trackpad gestures](window-behavior.md#ordinary-android-external-glasses)
+- **Phone with external glasses.** Connect the glasses through a setup that provides a secure Android external display and simultaneous USB data. Choose **Controls → Open external workspace**, select the display and confirm **Enter Workspace** to close the other matching viewers and release their cards. Look in the glasses for your live screens. On the phone, tap **Move screen** and slide a finger on the trackpad to place the selected screen. Use **Closer** or **Farther** to adjust depth, then tap **Done moving**. You can also drag a screen by its top grip and resize it from the lower-right handle. [Trackpad gestures](window-behavior.md#ordinary-android-external-glasses)
 
 With the phone in display-only mode, the layout stays fixed in your view as you turn your head. For head tracking on supported glasses, start in 2D mode, choose **Controls → Glasses controls → Track [device name]** and approve USB access. [Glasses support matrix](glasses-support.md)
 

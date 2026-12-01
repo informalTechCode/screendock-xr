@@ -15,8 +15,7 @@ internal class GlassesDisplaySettings(
     private val tracking: GlassesTracking,
     private val redraw: () -> Unit,
 ) {
-    var brightness = 100
-        private set
+    val brightness get() = external.brightness
     private var session: ScenePointer? = null
     private var dialog: AlertDialog? = null
     private var refreshReadings: (() -> Unit)? = null
@@ -24,7 +23,6 @@ internal class GlassesDisplaySettings(
     fun update() {
         if (session !== external.pointer) {
             session = external.pointer
-            brightness = 100
             dialog?.dismiss()
         }
         if (dialog?.isShowing == true) refreshReadings?.invoke()
@@ -48,7 +46,7 @@ internal class GlassesDisplaySettings(
         dialogs.note(pane, "Dims every video feed in the glasses for this workspace.")
         dialogs.brightnessSlider(pane, "Workspace brightness", brightness) { value ->
             if (external.pointer === opened) {
-                brightness = value
+                external.brightness = value
                 redraw()
             }
         }

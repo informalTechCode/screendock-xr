@@ -1,6 +1,6 @@
 # Third-party notices
 
-ScreenDock XR's original source is licensed under the root MIT License. Both viewer packages include reviewed Apache-2.0 JVM code from the following upstream projects.
+ScreenDock XR's original source is licensed under the root MIT License. All three viewer packages include reviewed Apache-2.0 JVM code from the following upstream projects.
 
 | Project | Copyright attribution |
 | --- | --- |

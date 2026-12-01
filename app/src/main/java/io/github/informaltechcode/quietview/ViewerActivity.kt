@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.Display
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -75,7 +76,7 @@ class ViewerActivity : ComponentActivity() {
         ViewerDialogs(this, { xr?.active == true }, workspaceBack,
             isQuickSettings = { xr?.quickSettingsOpen == true },
             onQuickSettingsMeasured = { width, height -> xr?.sizeQuickSettings(width, height) },
-            onPanelsClosed = { xr?.restoreSettingsPosition() })
+            onPanelsClosed = { xr?.restoreSettingsPosition() }).also { it.allowScreenRecording = allowScreenRecording }
     }
     private lateinit var preview: SceneView
     private lateinit var trackpad: WorkspaceTrackpad
@@ -85,6 +86,11 @@ class ViewerActivity : ComponentActivity() {
     )
     private var panelDrag: PanelDrag? = null
     private var externalTiles = false
+    private var suspendedExternal: Bundle? = null
+    private var fullSpaceAtHide = false
+    private var restoreFullSpace = false
+    private var workspaceConfirmation: AlertDialog? = null
+    private var pendingWorkspaceEntry: (() -> Unit)? = null
     private var movingSlot: Int? = null
     private var xr: NativeWorkspace? = null
     private var selected = 0
@@ -100,6 +106,7 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var inputCheck: CheckInputPanel
     private val viewerPreferences by lazy { getPreferences(Context.MODE_PRIVATE) }
     private val developerTools get() = viewerPreferences.getBoolean("developer_tools", false)
+    private val allowScreenRecording get() = developerTools && viewerPreferences.getBoolean("allow_screen_recording", false)
     private val restoreCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         pairing.cameraResult(granted)
     }
@@ -110,6 +117,7 @@ class ViewerActivity : ComponentActivity() {
     private var pending: Pair<Int, UsbDevice>? = null
     private var visible = false
     private var screenAvailable = false
+    private var screenOff = false
     private var ending = false
     private var renderFailed = false
     private val hasXr get() = xr != null
@@ -118,8 +126,9 @@ class ViewerActivity : ComponentActivity() {
     }
 
     private fun leaveWorkspace() {
+        enlarged = null
         if (xr?.active == true) xr?.toggle()
-        else if (external.isPresenting) external.stop()
+        else if (external.isPresenting || external.hasSleepTarget) external.stop()
     }
 
     private val cameraAccess = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -132,13 +141,22 @@ class ViewerActivity : ComponentActivity() {
     }
     private val lockEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) hideSensitive()
-            if (visible && (intent.action == Intent.ACTION_SCREEN_ON || intent.action == Intent.ACTION_USER_PRESENT)) showSensitive()
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOff = true
+                    hideSensitive(sleeping = true)
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    screenOff = false
+                    showSensitive()
+                }
+            }
         }
     }
     private val refresh = object : Runnable {
         override fun run() {
             if (!visible) return
+            if (screenAvailable && !unlockedScreen()) hideSensitive(sleeping = true) else showSensitive()
             if (screenAvailable) {
                 inputs.rescan()
                 pairing.tick()
@@ -151,35 +169,38 @@ class ViewerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, workspaceBack)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.setScreenRecordingAllowed(allowScreenRecording)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         layout = LayoutStore(this)
         selected = savedInstanceState?.getInt("selected")?.takeIf { slot -> layout.visible.any { it.slot == slot } }
             ?: layout.visible.firstOrNull()?.slot ?: 0
         tiled = savedInstanceState?.getBoolean("tiled") ?: false
+        enlarged = savedInstanceState?.getInt("enlarged", -1)?.takeIf { slot -> layout.visible.any { it.slot == slot } }
+        externalTiles = savedInstanceState?.getBoolean("externalTiles") ?: false
+        suspendedExternal = savedInstanceState?.getBundle("externalWorkspace")
+        restoreFullSpace = savedInstanceState?.getBoolean("fullSpace") == true
         initialInputDecided = savedInstanceState?.getBoolean("initialInputDecided") ?: false
         desiredAudioSlot = (savedInstanceState?.getInt("desiredAudio", 0) ?: 0).takeIf { it >= 0 }
         inputs = InputController(this, ::redraw) { slot ->
             if (::audio.isInitialized && audio.selected == slot) audio.mute()
         }
+        inputs.restoreState(savedInstanceState?.getBundle("captureInputs"))
         audio = AudioPlayback(this, inputs, inputs::stillGranted, ::redraw)
         audio.mixWithOtherApps = viewerPreferences.getBoolean("mix_with_other_apps", true)
         inputCheck = CheckInputPanel(this, dialogs, inputs, audio)
         pairing = ViewerPairing(this, inputs, layout, dialogs,
-            { xr?.available == true && xr?.active == false }, { visible && screenAvailable && !ending },
+            { xr?.available == true && xr?.active == false && pendingWorkspaceEntry == null && !ending },
+            { visible && screenAvailable && !ending },
             { tiled }, { desiredAudioSlot }, { audio.selected }, ::setAudioChoice, ::applyLayout,
             { restoreCamera.launch(Manifest.permission.CAMERA) }, ::redraw)
         tracking = GlassesTracking(this) { status ->
             trackerStatus = status
             redraw()
         }
-        external = ExternalWorkspace(this, inputs, tracking, ::redraw)
-        preview = SceneView(this, inputs, onFailure = {
-            renderFailed = true
-            redraw()
-        })
+        external = ExternalWorkspace(this, inputs, tracking, ::redraw).also { it.allowScreenRecording = allowScreenRecording }
+        preview = createPreview()
         chrome = ViewerControls(this, preview, dialogs)
-        trackpad = WorkspaceTrackpad(this, chrome::showMenu, { external.stop() }, {
+        trackpad = WorkspaceTrackpad(this, chrome::showMenu, ::leaveWorkspace, {
             movingSlot = if (movingSlot == null) selected else null
             redraw()
         }, { direction ->
@@ -201,7 +222,11 @@ class ViewerActivity : ComponentActivity() {
             redraw()
         }
         chrome.connect.setOnClickListener { chrome.closeMenu(); chooseCapture() }
-        chrome.stop.setOnClickListener { pairing.forget(selected); inputs.stop(selected) }
+        chrome.stop.setOnClickListener {
+            if (enlarged == selected) enlarged = null
+            pairing.forget(selected)
+            inputs.stop(selected)
+        }
         chrome.modes.setOnClickListener { chrome.closeMenu(); chooseMode() }
         chrome.audio.setOnClickListener { chrome.closeMenu(); chooseAudio() }
         chrome.tile.setOnClickListener { tiled = !tiled; chrome.closeMenu(); redraw() }
@@ -209,10 +234,10 @@ class ViewerActivity : ComponentActivity() {
         chrome.layout.setOnClickListener { chrome.closeMenu(); layoutMenu() }
         chrome.settings.setOnClickListener { chrome.closeMenu(); showSettings() }
         chrome.setups.setOnClickListener { chrome.closeMenu(); pairing.menus.show() }
-        chrome.peer.setOnClickListener {
-            chrome.closeMenu()
-            if (!pairing.peer.launch()) dialogs.message("Viewer unavailable",
-                "Install the matching ${pairing.peer.name} APK to open a second viewer.")
+        for (peer in pairing.peers) {
+            chrome.addViewerLauncher(peer.openLabel) {
+                if (!peer.launch()) dialogs.message("Viewer unavailable", "Install the matching ${peer.name} APK to open this viewer.")
+            }
         }
         chrome.enlarge.setOnClickListener {
             chrome.closeMenu()
@@ -235,8 +260,33 @@ class ViewerActivity : ComponentActivity() {
             },
             onPanelGesture = ::handlePanelGesture,
             changed = ::redraw,
-        )
+        ).also { it.allowScreenRecording = allowScreenRecording }
         registerLockEvents()
+        pairing.registerWorkspaceClose(::closeForOtherWorkspace)
+        redraw()
+    }
+
+    private fun createPreview(): SceneView {
+        lateinit var scene: SceneView
+        scene = SceneView(this, inputs, secure = !allowScreenRecording, onFailure = {
+            if (preview === scene) {
+                renderFailed = true
+                redraw()
+            }
+        })
+        return scene
+    }
+
+    private fun applyScreenRecording() {
+        val allowed = allowScreenRecording
+        window.setScreenRecordingAllowed(allowed)
+        dialogs.allowScreenRecording = allowed
+        external.allowScreenRecording = allowed
+        xr?.allowScreenRecording = allowed
+        // SurfaceView needs its security flag before the new surface is attached.
+        preview = createPreview()
+        renderFailed = false
+        chrome.replacePreview(preview)
         redraw()
     }
 
@@ -254,6 +304,7 @@ class ViewerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        if (unlockedScreen()) screenOff = false
         showSensitive()
         updates.post(refresh)
     }
@@ -273,6 +324,8 @@ class ViewerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ending = true
+        hideSensitive(sleeping = false)
+        pairing.unregisterWorkspaceClose(::afterCaptureReleased)
         unregisterReceiver(lockEvents)
         xr?.close()
         external.close()
@@ -285,31 +338,76 @@ class ViewerActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("selected", selected)
         outState.putBoolean("tiled", tiled)
+        outState.putInt("enlarged", enlarged ?: -1)
+        outState.putBoolean("externalTiles", externalTiles)
+        outState.putBundle("externalWorkspace", suspendedExternal ?: external.sleepState())
+        outState.putBoolean("fullSpace", restoreFullSpace || (screenAvailable && xr?.fullSpaceBeforeSleep == true) ||
+            ((isChangingConfigurations || !unlockedScreen()) && fullSpaceAtHide))
+        outState.putBundle("captureInputs", inputs.saveState())
         outState.putBoolean("initialInputDecided", initialInputDecided)
         outState.putInt("desiredAudio", desiredAudioSlot ?: -1)
         super.onSaveInstanceState(outState)
     }
 
+    private fun unlockedScreen() = getSystemService(PowerManager::class.java)?.isInteractive == true &&
+        getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true
+
     private fun showSensitive() {
-        if (getSystemService(PowerManager::class.java)?.isInteractive != true ||
-            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-        ) return
+        if (ending || screenAvailable || screenOff || !visible || !unlockedScreen()) return
         screenAvailable = true
+        suspendedExternal?.let { state ->
+            suspendedExternal = null
+            external.restoreAfterSleep(state)
+        }
+        if (!restoreFullSpace) xr?.restoreAfterSleep(false)
+        fullSpaceAtHide = false
         inputs.show()
         pairing.show()
         redraw()
     }
 
-    private fun hideSensitive() {
+    private fun hideSensitive(sleeping: Boolean = !unlockedScreen()) {
+        pendingWorkspaceEntry = null
+        workspaceConfirmation?.dismiss()
+        if (screenAvailable) fullSpaceAtHide = restoreFullSpace || xr?.fullSpaceBeforeSleep == true
+        if (sleeping && fullSpaceAtHide) restoreFullSpace = true
+        if (!screenAvailable) return
         screenAvailable = false
+        xr?.suspendForSleep()
+        suspendedExternal = external.sleepState()
+        external.suspendForSleep()
         inputCheck.dismiss()
         pairing.hide()
-        enlarged = null
         startupInventory.reset()
         captureDialog?.dismiss()
         audio.hide()
         inputs.hide()
-        if (external.isPresenting) external.stop()
+        redraw()
+    }
+
+    private fun closeForOtherWorkspace(released: () -> Unit) {
+        ending = true
+        pending = null
+        restoreFullSpace = false
+        updates.removeCallbacks(refresh)
+        chrome.closeMenu()
+        dialogs.dismissCurrent()
+        hideSensitive(sleeping = false)
+        suspendedExternal = null
+        external.stop()
+
+        afterCaptureReleased {
+            if (!isDestroyed) finishAndRemoveTask()
+            released()
+        }
+    }
+
+    private fun afterCaptureReleased(ready: () -> Unit) {
+        // Each card's video and audio interfaces close on separate workers.
+        var remaining = 2
+        fun drained() { if (--remaining == 0) ready() }
+        inputs.afterReleases(evenIfDestroyed = true, ready = ::drained)
+        audio.afterRelease(::drained)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -322,25 +420,27 @@ class ViewerActivity : ComponentActivity() {
 
     private fun redraw() {
         if (!::chrome.isInitialized || ending) return
+        resumeFullSpaceIfReady()
         updateCapturePicker?.invoke()
         glassesSettings.update()
         val planes = layout.visible
         val slot = inputs.slots[selected]
         val live = planes.filter { inputs.source(it.slot) != null }
         val presenting = external.isPresenting
-        if (!presenting) externalTiles = false
+        val externalWorkspace = presenting || external.hasSleepTarget || suspendedExternal != null
+        if (!externalWorkspace) externalTiles = false
         if (!presenting || externalTiles || movingSlot != selected || live.none { it.slot == selected }) movingSlot = null
         panelDrag?.let {
             if (!presenting || externalTiles || it.original !in live || inputs.source(it.original.slot) !== it.source) panelDrag = null
         }
-        val spatial = xr?.active == true || presenting
+        val spatial = xr?.active == true || externalWorkspace
         workspaceBack.isEnabled = spatial
         val activePlane = planes.firstOrNull { it.slot == selected }
         preview.visibility = if (spatial) View.GONE else View.VISIBLE
         val flat = if (tiled) live else listOfNotNull(activePlane)
-        preview.update(RenderScene(if (spatial) emptyList() else flat))
-        if (!spatial || live.none { it.slot == enlarged }) enlarged = null
-        xr?.update(live.map { if (it.slot == enlarged) it.enlargedInPlace() else it })
+        preview.update(RenderScene(if (spatial || !screenAvailable) emptyList() else flat))
+        if (planes.none { it.slot == enlarged }) enlarged = null
+        xr?.update(if (screenAvailable) live.map { if (it.slot == enlarged) it.enlargedInPlace() else it } else emptyList())
         xr?.takeUnless { it.active }?.let { workspace ->
             if (tiled || !layout.fitHomeWindow) workspace.preferHomeAspectRatio(null)
             else if (slot.play?.hasRecentFrame() == true) pictureRatio(selected)?.let(workspace::preferHomeAspectRatio)
@@ -359,12 +459,12 @@ class ViewerActivity : ComponentActivity() {
             }
             external.update(externalPlanes, spatial = !externalTiles, tracked = trackingActive, brightness = glassesSettings.brightness)
         }
-        if (live.isNotEmpty() || spatial) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (screenAvailable && (live.isNotEmpty() || spatial)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         chrome.screens(planes.map { it.slot }, selected, planes.map { it.label }) { selected = it; redraw() }
-        chrome.peer.visibility = if (xr?.available == true && xr?.active == false) View.VISIBLE else View.GONE
-        chrome.peer.text = pairing.peer.openLabel
+        chrome.viewerLaunchers.visibility = if (xr?.available == true && xr?.active == false && pendingWorkspaceEntry == null)
+            View.VISIBLE else View.GONE
         chrome.enlarge.visibility = if (spatial && inputs.source(selected) != null) View.VISIBLE else View.GONE
         chrome.enlarge.text = if (enlarged == selected) "Restore size" else "Enlarge"
         chrome.add.isEnabled = planes.size < INPUT_LIMIT
@@ -375,15 +475,14 @@ class ViewerActivity : ComponentActivity() {
         chrome.tile.visibility = if (spatial) View.GONE else View.VISIBLE
         chrome.tile.text = if (tiled) "Single feed" else "Tile feeds"
         chrome.layout.isEnabled = activePlane != null
-        val audioSource = when {
-            audio.selected != null -> "Audio source · Display ${audio.selected!! + 1}"
-            desiredAudioSlot != null -> "Audio source · Display ${desiredAudioSlot!! + 1}"
-            else -> "Audio source · Muted"
-        }
+        val audioName = (audio.selected ?: desiredAudioSlot)?.let(::displayName) ?: "Muted"
+        val audioSource = "Audio source · $audioName"
         val workspaceAction = when {
+            pendingWorkspaceEntry != null -> "Releasing other viewers’ inputs…"
             xr?.active == true -> "Return to Home Space"
             hasXr -> "Enter workspace"
-            external.isPresenting -> "Glasses controls"
+            presenting -> "Glasses controls"
+            externalWorkspace -> "Close external workspace"
             else -> "Open external workspace"
         }
         val play = slot.play
@@ -398,11 +497,16 @@ class ViewerActivity : ComponentActivity() {
         }
         val speed = if (developerTools) play?.speed?.label() else null
         chrome.status.text = listOfNotNull(source, speed, slot.detail).joinToString(" · ")
-        val audioStatus = if (live.isNotEmpty() && live.none { inputs.slots[it.slot].audioChoices.isNotEmpty() }) {
-            "Muted · no supported capture-card audio"
-        } else if (audio.status == "Muted · audio focus unavailable" && desiredAudioSlot != null) {
-            "Tap ${getString(R.string.app_name)} to play Display ${desiredAudioSlot!! + 1} audio"
-        } else audio.status
+        val audioInput = desiredAudioSlot?.let { inputs.slots[it] }
+        val audioStatus = when {
+            audioInput == null -> audio.status
+            audio.status == "Muted · audio focus unavailable" -> "Tap ${getString(R.string.app_name)} to play audio from $audioName"
+            audio.status != "Muted" -> audio.status
+            planes.none { it.slot == audioInput.index } -> "This display was removed. Choose another audio source."
+            audioInput.play == null -> "Waiting for a capture input on $audioName"
+            audioInput.audioChoices.isEmpty() -> "This capture card has no supported audio."
+            else -> "Waiting for a picture from $audioName"
+        }
         val workspaceStatus = when {
             hasXr -> xr?.status.orEmpty()
             external.warning != null -> external.warning.orEmpty()
@@ -416,7 +520,8 @@ class ViewerActivity : ComponentActivity() {
         }
         val workspaceFirst = xr?.available == true && !spatial && inputs.devices.size > 1
         chrome.output(audioSource, audioStatus, workspaceAction, workspaceStatus, workspaceFirst)
-        val showIdle = !presenting && (spatial || flat.none { inputs.slots[it.slot].play?.hasRecentFrame() == true })
+        chrome.workspace.isEnabled = pendingWorkspaceEntry == null
+        val showIdle = !presenting && (spatial || renderFailed || flat.none { inputs.slots[it.slot].play?.hasRecentFrame() == true })
         val idleTitle = when {
             spatial -> "Workspace controls"
             activePlane == null -> "No displays"
@@ -426,9 +531,25 @@ class ViewerActivity : ComponentActivity() {
         val idleMessage = when {
             xr?.active == true && live.isNotEmpty() -> "$workspaceStatus\nGrab a window handle to move it or drag its border to resize."
             spatial -> workspaceStatus
+            !inputs.hostAvailable || renderFailed || activePlane == null -> source
+            slot.status == InputStatus.EMPTY && inputs.devices.isEmpty() -> getString(R.string.connect_capture_card)
+            slot.status == InputStatus.EMPTY -> "Select a capture card to see its picture here."
+            slot.status == InputStatus.DETACHED -> "Capture card disconnected. Reconnect the card, then select it again."
+            slot.status == InputStatus.DENIED ->
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                    "USB access was denied. Select the card again and allow access when Android asks."
+                else "Camera access was denied. Allow Camera in this app’s Android permission settings, then select the card again."
+            play != null && !hasFrame -> "Waiting for a picture. Check that your source is on and connected to the capture card."
             else -> source
         }
-        chrome.showIdle(showIdle, idleTitle, idleMessage)
+        val idleAction = when {
+            spatial || !inputs.hostAvailable || renderFailed -> null
+            activePlane == null -> chrome.add
+            chrome.connect.isEnabled && play == null -> chrome.connect
+            else -> null
+        }
+        chrome.showIdle(showIdle, idleTitle, idleMessage, idleAction)
+        chrome.updateLivePreview(screenAvailable && !spatial && !showIdle)
         val selectedName = activePlane?.let { it.label.ifBlank { "Display ${it.slot + 1}" } }
         trackpad.show(presenting, external.warning ?: when {
             live.isEmpty() -> "Use Controls to select a capture input."
@@ -440,7 +561,7 @@ class ViewerActivity : ComponentActivity() {
     }
 
     private fun tryDefaultInput() {
-        if (initialInputDecided || pairing.restoring || !screenAvailable || !hasWindowFocus()) return
+        if (initialInputDecided || pendingWorkspaceEntry != null || pairing.restoring || !screenAvailable || !hasWindowFocus()) return
         val slot = layout.visible.firstOrNull()?.slot ?: return
         val cards = availableCards(slot)
         if (!startupInventory.ready(cards.mapTo(mutableSetOf()) { it.connectionKey }, SystemClock.elapsedRealtime())) return
@@ -453,6 +574,7 @@ class ViewerActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) startupInventory.reset()
+        if (hasFocus) resumeFullSpaceIfReady()
         if (hasFocus && screenAvailable && ::audio.isInitialized && audio.status == "Muted · audio focus unavailable") {
             audio.mute()
             automaticAudioAttempt = null
@@ -460,9 +582,19 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    private fun resumeFullSpaceIfReady() {
+        val workspace = xr ?: return
+        if (!restoreFullSpace || !visible || !screenAvailable || !workspace.available) return
+        if (!workspace.active && !hasWindowFocus()) return
+        restoreFullSpace = false
+        workspace.restoreAfterSleep(true)
+    }
+
+    private fun otherDisplayUsing(slot: Int, device: UsbDevice) =
+        inputs.slots.firstOrNull { it.index != slot && it.device?.deviceName == device.deviceName }
+
     private fun availableCards(slot: Int) = inputs.devices.filter { candidate ->
-        !pairing.peer.owner(candidate.connectionKey) &&
-            inputs.slots.none { it.index != slot && it.device?.deviceName == candidate.deviceName }
+        pairing.owner(candidate.connectionKey) == null && otherDisplayUsing(slot, candidate) == null
     }
 
     private fun chooseCapture() {
@@ -482,22 +614,22 @@ class ViewerActivity : ComponentActivity() {
             }
         }
         val refreshChoices = {
-            val choices = inputs.devices.filter { device ->
-                inputs.slots.none { it.index != slot && it.device?.connectionKey == device.connectionKey }
-            }.map {
-                val owned = pairing.peer.owner(it.connectionKey)
-                val label = if (owned) "${inputs.name(it)} · In use by ${pairing.peer.name}" else inputs.name(it)
-                CapturePicker.Choice(it.connectionKey, label, it.connectionKey == inputs.slots[slot].device?.connectionKey, !owned)
+            val choices = inputs.devices.map { device ->
+                val owner = otherDisplayUsing(slot, device)?.let { displayName(it.index) }
+                    ?: pairing.owner(device.connectionKey)?.name
+                val label = if (owner != null) "${inputs.name(device)} · In use by $owner" else inputs.name(device)
+                CapturePicker.Choice(device.connectionKey, label,
+                    device.connectionKey == inputs.slots[slot].device?.connectionKey, owner == null)
             }
             val hint = when {
-                inputs.devices.isNotEmpty() -> "All detected capture cards are assigned to other displays."
-                inputs.attachedDeviceCount > 0 -> "Android sees USB devices. Waiting for a USB video input."
-                else -> "Android lists no USB devices. Waiting for a capture card."
+                choices.isNotEmpty() -> "To use a card here, stop it on the display or in the viewer shown below."
+                inputs.attachedDeviceCount > 0 -> "No USB video input found. Check the capture card’s USB data cable. Cards appear here automatically."
+                else -> getString(R.string.connect_capture_card) + " Cards appear here automatically."
             }
             picker.update(choices, hint)
         }
         refreshChoices()
-        val dialog = dialogs.panel("Capture for Display ${slot + 1}", picker, "Cancel")
+        val dialog = dialogs.panel("Capture for ${displayName(slot)}", picker, "Cancel")
         captureDialog = dialog
         updateCapturePicker = refreshChoices
         dialog.setOnDismissListener {
@@ -521,7 +653,7 @@ class ViewerActivity : ComponentActivity() {
             selectPresentCard(slot, device)
         } else {
             dialogs.message("Allow USB video capture",
-                "Android requires camera access for ${inputs.name(device)}. Continue to use it for Display ${slot + 1}.") {
+                "Android requires camera access for ${inputs.name(device)}. Continue to use it for ${displayName(slot)}.") {
                 pending = slot to device
                 cameraAccess.launch(Manifest.permission.CAMERA)
             }
@@ -564,19 +696,26 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    private fun displayName(index: Int) = layout[index].label.ifBlank { "Display ${index + 1}" }
+
     private fun chooseAudio() {
-        val eligible = layout.visible.map { inputs.slots[it.slot] }
-            .filter { it.play != null && it.device != null && it.audioChoices.isNotEmpty() }
-        val current = when (val chosen = desiredAudioSlot) {
-            0 -> 0
-            null -> 1
-            else -> eligible.indexOfFirst { it.index == chosen }.let { if (it < 0) null else it + 2 }
+        val sources = buildList<Int?> {
+            add(0)
+            add(null)
+            for (plane in layout.visible) {
+                val slot = inputs.slots[plane.slot]
+                if (slot.index != 0 && slot.play != null && slot.device != null && slot.audioChoices.isNotEmpty()) add(slot.index)
+            }
         }
-        val choices = listOf("Display 1 (automatic)", "Muted") + eligible.map { slot ->
-            layout[slot.index].label.ifBlank { "Display ${slot.index + 1}" }
+        val choices = sources.map { index ->
+            when (index) {
+                null -> "Muted"
+                0 -> "${displayName(0)} (automatic)"
+                else -> displayName(index)
+            }
         }
-        dialogs.picker("Audio source", choices, current) { choice ->
-            pairing.changeAudio(when (choice) { 0 -> 0; 1 -> null; else -> eligible[choice - 2].index })
+        dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot)) { choice ->
+            pairing.changeAudio(sources[choice])
         }
     }
 
@@ -610,8 +749,22 @@ class ViewerActivity : ComponentActivity() {
     }
 
     private fun workspaceMenu() {
-        xr?.let {
-            if (it.available) it.toggle() else dialogs.message("Android XR", it.status)
+        xr?.let { workspace ->
+            when {
+                !workspace.available -> dialogs.message("Android XR", workspace.status)
+                workspace.active -> {
+                    restoreFullSpace = false
+                    leaveWorkspace()
+                }
+                else -> confirmWorkspaceEntry({ if (workspace.available) null else workspace.status }) {
+                    restoreFullSpace = false
+                    if (!workspace.active) workspace.toggle()
+                }
+            }
+            return
+        }
+        if (!external.isPresenting && external.hasSleepTarget) {
+            leaveWorkspace()
             return
         }
         if (external.isPresenting) {
@@ -633,13 +786,50 @@ class ViewerActivity : ComponentActivity() {
                 })
             }
             if (trackerStatus != TrackingStatus.IDLE) actions.add("Turn off head tracking" to { tracking.stop() })
-            actions.add("Close external workspace" to { external.stop() })
+            actions.add("Close external workspace" to ::leaveWorkspace)
             dialogs.picker("Glasses controls", actions.map { it.first }) { index -> actions[index].second() }
         } else {
             val targets = external.targets
             if (targets.isEmpty()) dialogs.message("External display unavailable", "Connect glasses or a display through a compatible Android video output.")
-            else dialogs.picker("External display", targets.map { it.name }) { external.show(targets[it]); redraw() }
+            else dialogs.picker("External display", targets.map { it.name }) { index ->
+                val display = targets[index]
+                confirmWorkspaceEntry({
+                    when {
+                        !display.isValid || display.state == Display.STATE_OFF -> "The selected display is unavailable."
+                        display.flags and Display.FLAG_SECURE == 0 -> "This display does not advertise secure surfaces."
+                        else -> null
+                    }
+                }) { external.show(display) }
+            }
         }
+    }
+
+    private fun confirmWorkspaceEntry(unavailable: () -> String?, enter: () -> Unit) {
+        fun canEnter(): Boolean {
+            if (ending || !visible || !screenAvailable) return false
+            val reason = unavailable() ?: return true
+            dialogs.message("Workspace unavailable", reason)
+            return false
+        }
+        if (pendingWorkspaceEntry != null || workspaceConfirmation?.isShowing == true || !canEnter()) return
+        val dialog = dialogs.confirm(getString(R.string.enter_workspace_question),
+            getString(R.string.workspace_handoff, pairing.peers.joinToString(" and ") { it.name }),
+            getString(R.string.enter_workspace)) {
+            if (!canEnter()) return@confirm
+            pendingWorkspaceEntry = enter
+            redraw()
+            pairing.closeOtherViewersForWorkspace { failed ->
+                if (pendingWorkspaceEntry !== enter) return@closeOtherViewersForWorkspace
+                pendingWorkspaceEntry = null
+                redraw()
+                if (canEnter()) {
+                    if (failed.isEmpty()) enter()
+                    else dialogs.message("Workspace unavailable", getString(R.string.workspace_handoff_failed, failed.joinToString(", ")))
+                }
+            }
+        }
+        workspaceConfirmation = dialog
+        dialog.setOnDismissListener { if (workspaceConfirmation === dialog) workspaceConfirmation = null }
     }
 
     private fun toggleEnlarged(index: Int) {
@@ -764,12 +954,13 @@ class ViewerActivity : ComponentActivity() {
 
     private fun layoutMenu(index: Int = selected) {
         val spatial = xr?.active == true || (external.isPresenting && !externalTiles)
-        val remove = "Remove Display ${index + 1}"
+        val name = displayName(index)
+        val remove = "Remove $name"
         val labels = mutableListOf("Picture framing", "Picture brightness", "Name input")
         if (spatial) labels.addAll(listOf("Move, resize and angle", "Fit window to source", "Arrange in a row", "Arrange in a stack", "Recenter"))
         else if (xr?.available == true && !tiled) labels.add(if (layout.fitHomeWindow) "Allow free window resizing" else "Fit window to source")
         labels.add(remove)
-        dialogs.picker("Display ${index + 1}", labels) { choice ->
+        dialogs.picker(name, labels) { choice ->
             when (labels[choice]) {
                 "Picture framing" -> pictureFraming(index)
                 "Picture brightness" -> brightness(index)
@@ -777,10 +968,13 @@ class ViewerActivity : ComponentActivity() {
                     layout.update(layout[index].copy(label = it))
                     redraw()
                 }
-                remove -> {
+                remove -> dialogs.confirm("Remove $name?", "This removes $name from the current layout and stops its input.", "Remove display") {
                     pairing.forget(index)
                     layout.remove(index)
-                    selected = layout.visible.firstOrNull()?.slot ?: 0
+                    if (selected == index) {
+                        val remaining = layout.visible
+                        selected = remaining.firstOrNull { it.slot > index }?.slot ?: remaining.lastOrNull()?.slot ?: 0
+                    }
                     inputs.stop(index)
                     redraw()
                 }
@@ -894,10 +1088,16 @@ class ViewerActivity : ComponentActivity() {
         fun showTools(enabled: Boolean) {
             advanced.removeAllViews()
             if (!enabled) return
+            dialogs.section(advanced, getString(R.string.screen_capture))
+            dialogs.toggle(advanced, getString(R.string.allow_screen_recording), allowScreenRecording) { allowed ->
+                viewerPreferences.edit { putBoolean("allow_screen_recording", allowed) }
+                applyScreenRecording()
+            }
+            dialogs.note(advanced, getString(R.string.screen_recording_explanation))
             val index = selected
             if (layout.visible.any { it.slot == index }) {
                 dialogs.section(advanced, "Display ${index + 1}")
-                dialogs.action(advanced, "Check input") { dialog.dismiss(); inputCheck.show(index) }
+                dialogs.action(advanced, "Check input") { dialog.dismiss(); inputCheck.show(index, ::showSettings) }
                 dialogs.action(advanced, "Capture statistics") { dialog.dismiss(); captureStatistics(index) }
             }
             dialogs.section(advanced, "Capture tuning")
@@ -905,13 +1105,18 @@ class ViewerActivity : ComponentActivity() {
             dialogs.toggle(advanced, "Allow a small audio alignment buffer", audio.preferLipSync) { audio.preferLipSync = it }
         }
         dialogs.toggle(pane, getString(R.string.developer_tools), developerTools) { enabled ->
-            viewerPreferences.edit { putBoolean("developer_tools", enabled) }
+            val revokeRecording = !enabled && allowScreenRecording
+            viewerPreferences.edit {
+                putBoolean("developer_tools", enabled)
+                if (!enabled) remove("allow_screen_recording")
+            }
+            if (revokeRecording) applyScreenRecording()
             showTools(enabled)
             redraw()
         }
         pane.addView(advanced)
         showTools(developerTools)
-        dialog = dialogs.panel(getString(R.string.settings), pane)
+        dialog = dialogs.panel(getString(R.string.settings), pane, onBack = chrome::showMenu)
     }
 
     private fun captureStatistics(index: Int) {
@@ -935,7 +1140,7 @@ class ViewerActivity : ComponentActivity() {
         }
         dialogs.note(pane, "USB 3 requires a compatible card, cable, hub and host.")
         if (session?.kernelHandoff == true) dialogs.note(pane, "Android passed the selected video interface to ${getString(R.string.app_name)}.")
-        dialogs.panel("Capture statistics", pane)
+        dialogs.panel("Capture statistics", pane, onBack = ::showSettings)
     }
 
     private fun TrackingStatus.label() = when (this) {

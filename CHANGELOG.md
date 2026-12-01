@@ -2,7 +2,10 @@
 
 ## Unreleased (0.3.0)
 
+- Developer tools can allow Android screen recording for an individual viewer. Video is protected by default.
 - Renamed the viewers to ScreenDock XR and ScreenDock XR Companion.
+- Added ScreenDock XR Companion 2 for a third independent capture window in Aura Home Space. Each viewer can open the other two and identifies the viewer using a capture card.
+- Entering a workspace asks for confirmation before closing the other ScreenDock viewers from the same build and releasing their capture cards for selection.
 - Added offline Help in Settings with Full Space gestures. Each viewer now opens with a simpler Controls menu. Enable Developer tools in Settings for the input monitor, capture statistics and tuning.
 - The external workspace opens with floating panels you can move and resize using the phone trackpad. Each panel has a move grip and a resize handle. **Move screen** on the phone also lets you position the selected feed and adjust its depth. Head tracking is optional.
 - Added experimental XREAL Aura head tracking on phones over the glasses’ local USB‑Ethernet connection.

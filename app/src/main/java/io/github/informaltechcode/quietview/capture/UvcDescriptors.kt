@@ -34,7 +34,7 @@ data class VideoMode internal constructor(
     val frameRate: Double get() = 10_000_000.0 / interval100ns
     internal val frameIntervalNanos: Long get() = interval100ns * 100L
     internal val decodedBytes: Long get() = width.toLong() * height * if (format == VideoFormat.MJPEG) 4 else 2
-    internal val reservedBytes: Long get() = maximumFrameBytes * 3L + decodedBytes * 3 + 8L * 1024 * 1024
+    internal fun reservedBytes(frameCapacity: Int): Long = frameCapacity * 3L + decodedBytes * 3 + 8L * 1024 * 1024
 }
 
 internal object UvcDescriptors {
@@ -254,9 +254,27 @@ internal object UvcDescriptors {
         }
     }
 
-    fun balanced(modes: List<VideoMode>, simultaneousInputs: Int): VideoMode? {
-        val maxWidth = if (simultaneousInputs >= 3) 1280 else 1920
-        val maxHeight = if (simultaneousInputs >= 3) 720 else 1080
+    fun balanced(
+        modes: List<VideoMode>,
+        simultaneousInputs: Int,
+        severeThermalPressure: Boolean = false,
+        preferText: Boolean = false,
+    ): VideoMode? {
+        if (!severeThermalPressure) {
+            val fullHd = modes.asSequence()
+                .filter { it.width == 1920 && it.height == 1080 && nominalCaptureRate(it.interval100ns) == 30 }
+                .minWithOrNull(compareBy({ it.format != VideoFormat.MJPEG }, { abs(30.0 - it.frameRate) }))
+            if (fullHd != null) return fullHd
+            if (preferText) {
+                val textMode = modes.asSequence()
+                    .filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
+                    .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
+                if (textMode != null) return textMode
+            }
+        }
+        val reduced = severeThermalPressure || simultaneousInputs >= 3
+        val maxWidth = if (reduced) 1280 else 1920
+        val maxHeight = if (reduced) 720 else 1080
         return modes.minWithOrNull(compareBy<VideoMode>(
             { it.width > maxWidth || it.height > maxHeight },
             { it.frameRate > 30.1 },

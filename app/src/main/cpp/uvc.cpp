@@ -93,7 +93,10 @@ int negotiate(Video* stream, int version, int format, int frame, uint32_t interv
     result = usb_control(pipe, kIn, kGetCurrent, kProbe, interface_id, parameters, probe_length);
     if (result != probe_length) return result < 0 ? result : -EPROTO;
     if (parameters[2] != format || parameters[3] != frame || little32(parameters + 4) != interval) return -ERANGE;
-    if (little32(parameters + 18) > static_cast<uint32_t>(capacity)) return -EOVERFLOW;
+    const uint32_t negotiated_bytes = little32(parameters + 18);
+    if (negotiated_bytes > static_cast<uint32_t>(kMaxFrameBytes)) return -EOVERFLOW;
+    stream->capacity = negotiated_bytes > static_cast<uint32_t>(capacity) ?
+                       static_cast<int>(negotiated_bytes) : capacity;
     const uint32_t payload = little32(parameters + 22);
     if (payload < 2) return -EPROTO;
     if (probe_length >= 34) stream->clock_hz = little32(parameters + 26);
@@ -113,8 +116,13 @@ int negotiate(Video* stream, int version, int format, int frame, uint32_t interv
     if (selected == nullptr) return -ENOSPC;
     result = usb_control(pipe, kOut, kSetCurrent, kCommit, interface_id, parameters, probe_length);
     if (result != probe_length) return result < 0 ? result : -EPROTO;
-    result = usb_alternate(pipe, selected[0]);
-    if (result < 0 && (selected[0] != 0 || selected[2] != kBulk || (result != -EPIPE && result != -EINVAL))) return result;
+    // A fixed bulk endpoint is already active. Reselecting it after COMMIT can
+    // reset the endpoint and stop the stream that the card just accepted.
+    const bool fixed_bulk = endpoint_count == kEndpointFields && selected[2] == kBulk && selected[0] == 0;
+    if (!fixed_bulk) {
+        result = usb_alternate(pipe, selected[0]);
+        if (result < 0 && (selected[0] != 0 || selected[2] != kBulk || (result != -EPIPE && result != -EINVAL))) return result;
+    }
 
     stream->endpoint = selected[1];
     stream->transfer_type = selected[2];
@@ -213,17 +221,24 @@ Java_io_github_informaltechcode_quietview_capture_NativeUsb_openVideo(
         }
         status = negotiate(stream, version, format, frame, interval, capacity, endpoints, endpoint_count);
     }
-    if (status == 0) {
-        stream->frame = static_cast<unsigned char*>(malloc(capacity));
-        if (stream->frame == nullptr) status = -ENOMEM;
-    }
     if (status < 0) {
         close_video(stream);
         return status;
     }
-    stream->capacity = capacity;
     reset_frame(stream, -1);
     return reinterpret_cast<jlong>(stream);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativeUsb_videoFrameCapacity(JNIEnv*, jobject, jlong handle) {
+    return from_handle(handle)->capacity;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativeUsb_allocateVideoFrame(JNIEnv*, jobject, jlong handle) {
+    auto* stream = from_handle(handle);
+    if (stream->frame == nullptr) stream->frame = static_cast<unsigned char*>(malloc(stream->capacity));
+    return stream->frame == nullptr ? -ENOMEM : 0;
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -244,6 +259,7 @@ Java_io_github_informaltechcode_quietview_capture_NativeUsb_videoKernelHandoff(J
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_informaltechcode_quietview_capture_NativeUsb_runVideo(JNIEnv* env, jobject, jlong handle, jobject callback) {
     auto* stream = from_handle(handle);
+    if (stream->frame == nullptr) return -EINVAL;
     auto* pipe = &stream->pipe;
     const jclass callback_class = env->GetObjectClass(callback);
     const jmethodID receive = env->GetMethodID(callback_class, "nativeFrame", "(Ljava/nio/ByteBuffer;IJJJIJ)V");

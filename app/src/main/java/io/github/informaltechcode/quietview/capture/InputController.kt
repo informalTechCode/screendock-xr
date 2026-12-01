@@ -13,6 +13,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -32,7 +33,7 @@ enum class InputStatus(val label: String) {
     OPENING("Negotiating video"),
     ACTIVE("Capture open"),
     DETACHED("Capture card disconnected"),
-    STOPPED("Stopped. Select the card to restart."),
+    PAUSED("Waiting for the selected capture card"),
     DENIED("USB capture access denied"),
     UNSUPPORTED("No supported MJPEG or YUY2 modes"),
     BUSY("Capture interface busy or unavailable"),
@@ -80,6 +81,8 @@ class InputController(
     private val sources = AtomicReferenceArray<RenderSource?>(INPUT_LIMIT)
     private val permissionAction = context.packageName + ".USB_INPUT_PERMISSION." + UUID.randomUUID()
     private val warned = mutableSetOf<String>()
+    private val paused = mutableMapOf<Int, ResumeInput>()
+    private var resumeDeadline = 0L
     private var lastToast = 0L
     @Volatile private var visible = false
     private var destroyed = false
@@ -134,7 +137,41 @@ class InputController(
 
     override fun source(slot: Int): RenderSource? = sources.get(slot)
 
-    fun show() { visible = true }
+    fun show() {
+        if (visible || destroyed) return
+        visible = true
+        if (paused.isNotEmpty()) {
+            // Some USB hosts need a few inventory polls after waking their hub.
+            resumeDeadline = SystemClock.elapsedRealtime() + 5_000L
+            rescan()
+        }
+    }
+
+    internal fun saveState(): Bundle = Bundle().apply {
+        for (slot in slots) {
+            val assignment = paused[slot.index] ?: resumeInput(slot) ?: continue
+            putBundle(slot.index.toString(), assignment.toBundle())
+        }
+    }
+
+    internal fun restoreState(state: Bundle?) {
+        if (state == null) return
+        for (slot in slots) {
+            val row = state.getBundle(slot.index.toString()) ?: continue
+            val attachment = row.getString("attachment") ?: continue
+            paused[slot.index] = ResumeInput(attachment, row.mode("preference"), row.mode("mode"))
+            slot.status = InputStatus.PAUSED
+        }
+    }
+
+    private fun resumeInput(slot: Slot): ResumeInput? {
+        if (slot.status != InputStatus.ACTIVE && slot.status != InputStatus.OPENING && slot.status != InputStatus.PERMISSION) return null
+        val key = slot.device?.connectionKey ?: return null
+        // An interrupted diagnostic trial goes back to the user's previous setting.
+        val trial = slot.trial
+        return if (trial != null) ResumeInput(key, trial.originalPreference, ModePreference.from(trial.original))
+        else ResumeInput(key, slot.preference, slot.play?.mode?.let(ModePreference::from) ?: slot.openingMode)
+    }
 
     fun setupNotice(index: Int, message: String) {
         slots[index].detail = message
@@ -142,11 +179,11 @@ class InputController(
     }
 
     /** Invoked after the slot workers have processed all operations queued before this call. */
-    fun afterReleases(ready: () -> Unit) {
+    fun afterReleases(evenIfDestroyed: Boolean = false, ready: () -> Unit) {
         if (destroyed) return
         val remaining = AtomicInteger(slots.size)
         for (slot in slots) slot.worker.execute {
-            if (remaining.decrementAndGet() == 0) ui.post { if (!destroyed) ready() }
+            if (remaining.decrementAndGet() == 0) ui.post { if (!destroyed || evenIfDestroyed) ready() }
         }
     }
 
@@ -154,9 +191,9 @@ class InputController(
         if (!visible) return
         visible = false
         for (slot in slots) {
-            if (slot.device != null && (slot.trial != null || slot.status in setOf(InputStatus.ACTIVE, InputStatus.OPENING, InputStatus.PERMISSION))) {
-                stop(slot.index, InputStatus.STOPPED)
-            }
+            val assignment = resumeInput(slot) ?: continue
+            stop(slot.index, InputStatus.PAUSED)
+            paused[slot.index] = assignment
         }
     }
 
@@ -247,6 +284,7 @@ class InputController(
 
     fun stop(index: Int, status: InputStatus = InputStatus.EMPTY) {
         val slot = slots[index]
+        paused.remove(index)
         slot.generation++
         ui.removeCallbacksAndMessages(slot)
         slot.permissionIntent?.cancel()
@@ -279,6 +317,23 @@ class InputController(
         val names = devices.mapTo(mutableSetOf()) { it.deviceName }
         warned.retainAll(names)
         for (slot in slots) {
+            val resume = if (visible) paused[slot.index] else null
+            if (resume != null) {
+                val device = devices.firstOrNull { it.connectionKey == resume.attachment }
+                if (device == null) {
+                    if (SystemClock.elapsedRealtime() < resumeDeadline) continue
+                    stop(slot.index, InputStatus.DETACHED)
+                } else {
+                    paused.remove(slot.index)
+                    slot.device = device
+                    slot.preference = resume.preference
+                    slot.openingMode = resume.mode
+                    slot.descriptorChoice = null
+                    slot.requireExactMode = false
+                    if (stillGranted(device)) open(slot, resuming = true) else stopUnavailable(slot, device)
+                }
+                continue
+            }
             val device = slot.device ?: continue
             when {
                 devices.none { it.connectionKey == device.connectionKey } -> stop(slot.index, InputStatus.DETACHED)
@@ -311,7 +366,7 @@ class InputController(
         stop(slot.index, if (connected(device)) InputStatus.DENIED else InputStatus.DETACHED)
     }
 
-    private fun open(slot: Slot, retriesUsed: Int = 0) {
+    private fun open(slot: Slot, retriesUsed: Int = 0, resuming: Boolean = false) {
         val device = slot.device ?: return
         val generation = slot.generation
         val requested = slot.openingMode
@@ -342,13 +397,11 @@ class InputController(
                     ?: throw UsbStreamException(5, "Android could not read the capture card’s USB descriptors.")
                 choices = UvcDescriptors.parse(descriptors, configuration)
                 if (choices.isNotEmpty()) audio = UacDescriptors.parse(descriptors, configuration)
-                val automatic = if (preferText && thermal < PowerManager.THERMAL_STATUS_SEVERE) {
-                    choices.filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
-                        .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
-                } else null
                 val exact = descriptor?.takeIf { it in choices } ?: choices.firstOrNull { ModePreference.from(it) == requested }
-                val mode = if (strict) exact else exact ?: automatic
-                    ?: UvcCapture.balanced(choices, if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) INPUT_LIMIT else concurrent)
+                val mode = if (strict) exact else exact ?: UvcDescriptors.balanced(
+                    choices, concurrent, severeThermalPressure = thermal >= PowerManager.THERMAL_STATUS_SEVERE,
+                    preferText = preferText,
+                )
                 attempted = mode
                 if (requested != null && exact == null) detail = if (strict) "Requested mode is unavailable." else "Saved mode unavailable. Using automatic."
                 if (mode != null) {
@@ -365,7 +418,7 @@ class InputController(
             } catch (error: UsbStreamException) {
                 status = if (error.error in listOf(1, 13)) InputStatus.DENIED else InputStatus.BUSY
                 detail = error.message
-                retryDelay = usbOpenRetryDelay(error.error, retriesUsed)
+                retryDelay = usbOpenRetryDelay(error.error, retriesUsed, resuming)
             } catch (_: Exception) {
                 status = InputStatus.BUSY
             } finally {
@@ -386,7 +439,7 @@ class InputController(
                     changed()
                     ui.postDelayed({
                         if (slot.generation == generation && visible) {
-                            if (stillGranted(device)) open(slot, retriesUsed + 1)
+                            if (stillGranted(device)) open(slot, retriesUsed + 1, resuming)
                             else stopUnavailable(slot, device)
                         }
                     }, slot, delay)
@@ -438,9 +491,29 @@ class InputController(
     }
 }
 
-internal fun usbOpenRetryDelay(error: Int, retriesUsed: Int): Long? {
+/** Task state contains only the transient attachment key and mode identities. */
+private data class ResumeInput(val attachment: String, val preference: ModePreference?, val mode: ModePreference?) {
+    fun toBundle() = Bundle().apply {
+        putString("attachment", attachment)
+        putMode("preference", preference)
+        putMode("mode", mode)
+    }
+}
+
+private fun Bundle.putMode(key: String, mode: ModePreference?) {
+    if (mode != null) putIntArray(key, intArrayOf(mode.format.ordinal, mode.width, mode.height, mode.interval100ns))
+}
+
+private fun Bundle.mode(key: String): ModePreference? {
+    val data = getIntArray(key)?.takeIf { it.size == 4 } ?: return null
+    val format = VideoFormat.entries.getOrNull(data[0]) ?: return null
+    return ModePreference(format, data[1], data[2], data[3])
+}
+
+internal fun usbOpenRetryDelay(error: Int, retriesUsed: Int, resuming: Boolean = false): Long? {
     // Linux EIO, EAGAIN, EPROTO and ETIMEDOUT can occur while a newly enumerated device settles.
-    if (error !in setOf(5, 11, 71, 110)) return null
+    // A recreated Activity can also see EBUSY briefly while its predecessor releases the stream.
+    if (error !in setOf(5, 11, 71, 110) && !(resuming && error == 16)) return null
     return when (retriesUsed) {
         0 -> 500L
         1 -> 1_500L

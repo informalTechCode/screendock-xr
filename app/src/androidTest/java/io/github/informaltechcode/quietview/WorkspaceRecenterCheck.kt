@@ -2,6 +2,9 @@
 package io.github.informaltechcode.quietview
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.os.SystemClock
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
 import androidx.xr.runtime.math.Quaternion
@@ -132,7 +135,9 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         val panels = field(workspace, "panels") as Map<*, *>
         val persisted = LayoutStore(activity)
         for ((plane, distance) in listOf(near to .60f, far to .97f)) {
-            check(persisted[plane.slot] == plane && store[plane.slot] == plane)
+            check(persisted[plane.slot] == plane && store[plane.slot] == plane) {
+                "Expected saved Display ${plane.slot + 1} placement $plane, got ${persisted[plane.slot]}"
+            }
             val entity = field(checkNotNull(panels[plane.slot]), "entity") as PanelEntity
             val actual = origin.compose(entity.getPose(Space.ACTIVITY))
             val expected = Vector3(plane.x, plane.y, -distance)
@@ -155,6 +160,69 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
             (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
         waitForIdleSync()
         runOnMainSync { checkPlacement() }
+
+        val lockEvents = field(activity, "lockEvents") as BroadcastReceiver
+        runOnMainSync {
+            lockEvents.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+            check((field(workspace, "panels") as Map<*, *>).isEmpty())
+            // XR can leave Full Space while the viewer is sleeping.
+            scene.requestHomeSpace()
+        }
+        await { !workspace.active }
+        runOnMainSync { lockEvents.onReceive(activity, Intent(Intent.ACTION_USER_PRESENT)) }
+        await { workspace.active && field(workspace, "enteringFullSpace") == false &&
+            (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
+        runOnMainSync { checkPlacement() }
+
+        // The runtime can also retain Full Space, and USB can take multiple wake cycles to return.
+        @Suppress("UNCHECKED_CAST")
+        val sources = field(field(activity, "inputs") as InputController, "sources") as AtomicReferenceArray<RenderSource?>
+        @Suppress("UNCHECKED_CAST")
+        val onSpaceChange = field(scene, "spaceChangedListener") as Consumer<SpaceChangeEvent>
+        runOnMainSync {
+            val previousSources = List(sources.length()) { sources.getAndSet(it, null) }
+            try {
+                repeat(2) {
+                    lockEvents.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+                    onSpaceChange.accept(SpaceChangeEvent(Pose.Identity, 1f))
+                    lockEvents.onReceive(activity, Intent(Intent.ACTION_USER_PRESENT))
+                    check(workspace.active && (field(workspace, "panels") as Map<*, *>).isEmpty())
+                    check(store[near.slot] == near && store[far.slot] == far)
+                }
+            } finally {
+                previousSources.forEachIndexed(sources::set)
+            }
+            workspace.update(listOf(near, far))
+            checkPlacement()
+        }
+        await { field(workspace, "enteringFullSpace") == false }
+        runOnMainSync {
+            onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
+            check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
+        }
+
+        // A runtime can enter Full Space without sending a recommended pose. A later headset
+        // recenter must still arrange the row in that session.
+        mainCall {
+            store.update(listOf(near, far))
+            workspace.update(store.visible)
+            workspace.toggle()
+        }
+        await { !workspace.active }
+        try {
+            mainCall { scene.setSpaceChangedListener {}; workspace.toggle() }
+            await {
+                workspace.active && scene.keyEntity !== scene.mainPanelEntity &&
+                    SystemClock.uptimeMillis() >= (field(workspace, "entryRecommendationDeadline") as Long)
+            }
+            mainCall {
+                checkPlacement()
+                onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
+                check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
+            }
+        } finally {
+            mainCall { scene.setSpaceChangedListener(onSpaceChange) }
+        }
     } finally {
         runOnMainSync {
             store.update(previous)

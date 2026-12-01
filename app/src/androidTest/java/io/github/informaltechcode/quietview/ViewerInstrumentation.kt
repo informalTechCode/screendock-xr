@@ -45,6 +45,8 @@ import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import io.github.informaltechcode.quietview.audio.AudioPlayback
 import io.github.informaltechcode.quietview.capture.InputController
+import io.github.informaltechcode.quietview.capture.InputStatus
+import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureFraming
 import io.github.informaltechcode.quietview.geometry.Plane
@@ -71,12 +73,15 @@ import kotlin.math.abs
 class ViewerInstrumentation : Instrumentation() {
     private var exportFixture = false
     private var exportUiFixture = false
+    internal var recordingFixture = false
+        private set
     private var peerCase: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         exportFixture = arguments?.getString("export_fixture") == "true"
         exportUiFixture = arguments?.getString("export_ui_fixture") == "true"
+        recordingFixture = arguments?.getString("recording_fixture") == "true"
         peerCase = arguments?.getString("peer_case")
         start()
     }
@@ -84,13 +89,25 @@ class ViewerInstrumentation : Instrumentation() {
     override fun onStart() {
         val checks = mutableListOf<Pair<String, () -> Unit>>()
         val selectedCase = peerCase
-        if (selectedCase == null) {
+        if (recordingFixture) {
+            checks.add("systemCaptureOfSyntheticFeed" to {
+                check(Build.HARDWARE in setOf("ranchu", "goldfish") &&
+                    !targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
+                    "The recording fixture needs a disposable phone emulator"
+                }
+                checkScreenRecording()
+            })
+        } else if (selectedCase == null) {
             checks.add("viewerLaunchAndFiveDisplayControls" to ::controller)
             checks.add("developerToolsAndHelp" to ::developerToolsAndHelp)
             checks.add("fiveTexturesAndStereo" to ::compositor)
             checks.add("capturePickerTracksAttachedCards" to ::capturePickerTracksAttachedCards)
+            checks.add("resumeSelectedCaptureAssignments" to ::resumeSelectedCaptureAssignments)
             checks.add("savedDisplayLayoutUpgrade" to ::savedDisplayLayoutUpgrade)
             if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
+                if (!targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
+                    checks.add("systemCaptureOfSyntheticFeed" to ::checkScreenRecording)
+                }
                 checks.add("mixedPlaybackKeepsExternalAudioFocus" to ::checkMixedAudioFocus)
                 checks.add("inputPanelToneLifecycle" to ::inputPanelToneLifecycle)
                 if (secureOverlayDisplay() != null) checks.add("externalWorkspaceTrackpad" to ::checkExternalTrackpad)
@@ -131,7 +148,8 @@ class ViewerInstrumentation : Instrumentation() {
         target.getSharedPreferences("workspace", 0).edit().clear().commit()
         val activity = startActivitySync(Intent(target, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
-            check(activity.packageName in setOf("io.github.informaltechcode.quietview.debug", "io.github.informaltechcode.quietview.companion.debug"))
+            check(activity.packageName in setOf("io.github.informaltechcode.quietview.debug",
+                "io.github.informaltechcode.quietview.companion.debug", "io.github.informaltechcode.quietview.companion2.debug"))
             settingsNavigation(activity)
             runOnMainSync {
                 val views = activity.window.decorView
@@ -154,8 +172,52 @@ class ViewerInstrumentation : Instrumentation() {
                 check(showMenu.performClick())
                 check(find(controls, "Single feed") != null)
             }
+            checkNamedDisplayActions(activity)
         } finally {
             runOnMainSync { activity.finish() }
+        }
+    }
+
+    private fun checkNamedDisplayActions(activity: Activity) {
+        val store = field(activity, "layout") as LayoutStore
+        val initial = mainCall { store.visible }
+        fun tap(label: String) {
+            mainCall { check(checkNotNull(find(actionWindow(activity, label), label)).performClick()) }
+            waitForIdleSync()
+        }
+        try {
+            tap("Display settings")
+            tap("Name input")
+            mainCall {
+                views(actionWindow(activity, "Save")).filterIsInstance<android.widget.EditText>().single().setText("Console")
+            }
+            tap("Save")
+            tap("Controls")
+            tap("Audio source · Console")
+            mainCall {
+                val picker = actionWindow(activity, "Console (automatic)")
+                check((find(picker, "Console (automatic)") as RadioButton).isChecked)
+                check(find(picker, "Console") == null)
+            }
+            tap("Cancel")
+            tap("Controls")
+            tap("Display 3")
+            tap("Display settings")
+            tap("Remove Display 3")
+            tap("Cancel")
+            check(mainCall { store.visible.any { it.slot == 2 } && field(activity, "selected") == 2 })
+            tap("Controls")
+            tap("Display settings")
+            tap("Remove Display 3")
+            tap("Remove display")
+            tap("Controls")
+            mainCall {
+                val controls = actionWindow(activity, "Display 4")
+                check(find(controls, "Display 3") == null && find(controls, "Display 4")?.isSelected == true)
+            }
+            tap("Done")
+        } finally {
+            mainCall { store.replace(initial) }
         }
     }
 
@@ -167,6 +229,46 @@ class ViewerInstrumentation : Instrumentation() {
     private fun buttons(view: View) = views(view).filterIsInstance<Button>()
 
     internal fun find(view: View, text: String) = buttons(view).firstOrNull { it.text.toString().substringBefore('\n') == text }
+
+    private fun resumeSelectedCaptureAssignments() {
+        val controller = mainCall { InputController(targetContext, {}, {}) }
+        try {
+            mainCall {
+                val mode = intArrayOf(VideoFormat.MJPEG.ordinal, 1920, 1080, 333_333)
+                val state = Bundle()
+                for (slot in listOf(1, 3)) state.putBundle(slot.toString(), Bundle().apply {
+                    putString("attachment", "missing-test-attachment/$slot")
+                    putIntArray("mode", mode)
+                    if (slot == 3) putIntArray("preference", mode)
+                })
+                controller.restoreState(state)
+                controller.hide()
+                val paused = controller.saveState()
+                check(paused.keySet() == setOf("1", "3"))
+                for (slot in listOf(1, 3)) {
+                    val row = checkNotNull(paused.getBundle(slot.toString()))
+                    check(row.getString("attachment") == "missing-test-attachment/$slot")
+                    check(row.getIntArray("mode").contentEquals(mode))
+                    check(if (slot == 1) !row.containsKey("preference") else row.getIntArray("preference").contentEquals(mode))
+                    check(controller.slots[slot].status == InputStatus.PAUSED && controller.source(slot) == null)
+                }
+                // A stopped slot must stay empty. An absent attachment must not be replaced with another card.
+                controller.stop(3)
+                controller.show()
+                controller.show()
+                check(controller.slots[1].status == InputStatus.PAUSED)
+                check(controller.slots[3].status == InputStatus.EMPTY)
+                check(controller.slots.all { it.play == null && it.permissionIntent == null })
+            }
+            await {
+                controller.rescan()
+                controller.slots[1].status == InputStatus.DETACHED && controller.slots[1].device == null &&
+                    controller.slots[3].status == InputStatus.EMPTY && controller.saveState().isEmpty
+            }
+        } finally {
+            mainCall { controller.close() }
+        }
+    }
 
     private fun savedDisplayLayoutUpgrade() {
         val fixture = object : ContextWrapper(targetContext) {
@@ -215,7 +317,7 @@ class ViewerInstrumentation : Instrumentation() {
         val compactWidth = minOf(decor.width, (320 * density).toInt())
         val compactHeight = minOf(decor.height, (340 * density).toInt())
         runOnMainSync {
-            check(dialogWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            checkCaptureProtection(activity, dialogWindow.attributes.flags)
             saveUiFixture("controls", chrome.root, inputs, decor)
             // Exercise the same panel in the space available to a small floating window.
             dialogWindow.setLayout(compactWidth, compactHeight)
@@ -223,7 +325,7 @@ class ViewerInstrumentation : Instrumentation() {
         await { decor.width in 1..compactWidth && decor.height in 1..compactHeight }
         checkWorkspaceActionPlacement(activity, chrome, inputs)
         runOnMainSync {
-            val root = actionWindow("Display settings")
+            val root = actionWindow(activity, "Display settings")
             val done = checkNotNull(find(root, "Done"))
             val scroller = generateSequence(chrome.layout.parent as? View) { it.parent as? View }
                 .filterIsInstance<ScrollView>().first()
@@ -248,7 +350,7 @@ class ViewerInstrumentation : Instrumentation() {
         }
         waitForIdleSync()
         runOnMainSync {
-            val panel = actionWindow("Developer tools")
+            val panel = actionWindow(activity, "Developer tools")
             saveUiFixture("settings", chrome.root, inputs, panel)
             check(checkNotNull(find(panel, "Done")).performClick())
         }
@@ -267,7 +369,7 @@ class ViewerInstrumentation : Instrumentation() {
         val advanced = listOf("Check input", "Capture statistics", clarity, "Allow a small audio alignment buffer")
         fun tap(label: String) {
             mainCall {
-                val action = checkNotNull(find(actionWindow(label), label))
+                val action = checkNotNull(find(actionWindow(activity, label), label))
                 check(action.isEnabled) { "Disabled action: $label" }
                 action.performClick()
             }
@@ -275,13 +377,13 @@ class ViewerInstrumentation : Instrumentation() {
         }
         fun openSettings() { tap("Controls"); tap("Settings") }
         fun verifyMix(expected: Boolean) = mainCall {
-            val toggle = find(actionWindow(mix), mix) as CompoundButton
+            val toggle = find(actionWindow(activity, mix), mix) as CompoundButton
             check(toggle.isChecked == expected && (field(activity, "audio") as AudioPlayback).mixWithOtherApps == expected) {
                 "The mix setting and the active viewer's playback policy must agree"
             }
         }
         fun verify(enabled: Boolean) = mainCall {
-            val panel = actionWindow("Developer tools")
+            val panel = actionWindow(activity, "Developer tools")
             check((find(panel, "Developer tools") as CompoundButton).isChecked == enabled)
             check(find(panel, "Help") != null)
             check(advanced.all { (find(panel, it) != null) == enabled }) { "Incorrect developer tools visibility" }
@@ -298,16 +400,23 @@ class ViewerInstrumentation : Instrumentation() {
             verifyMix(false)
             tap("Help")
             mainCall {
-                val help = actionWindow("Back to Settings")
+                val help = actionWindow(activity, "Back to Settings")
                 check(views(help).filterIsInstance<TextView>().any { it.text.toString() == "FULL SPACE SHORTCUTS" })
             }
             tap("Back to Settings")
             verify(false)
+            tap("Help")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitForIdleSync()
+            verify(false)
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            waitForIdleSync()
+            tap("Settings")
             tap("Developer tools")
             verify(true)
             mainCall {
                 val inputs = field(activity, "inputs") as InputController
-                val toggle = find(actionWindow(clarity), clarity) as CompoundButton
+                val toggle = find(actionWindow(activity, clarity), clarity) as CompoundButton
                 val initial = inputs.preferText
                 try {
                     check(toggle.isChecked == initial)
@@ -353,18 +462,18 @@ class ViewerInstrumentation : Instrumentation() {
             runOnMainSync { check(checkNotNull(find(chrome.root, "Controls")).performClick()) }
             waitForIdleSync()
             runOnMainSync {
-                val controls = actionWindow("Display settings")
+                val controls = actionWindow(activity, "Display settings")
                 check(checkNotNull(find(controls, "Display $display")).performClick())
                 check(checkNotNull(find(controls, "Display settings")).performClick())
             }
             waitForIdleSync()
             runOnMainSync {
-                val settings = actionWindow("Picture framing")
+                val settings = actionWindow(activity, "Picture framing")
                 check(checkNotNull(find(settings, "Picture framing")).performClick())
             }
             waitForIdleSync()
             runOnMainSync {
-                val picker = actionWindow(full)
+                val picker = actionWindow(activity, full)
                 val checked = listOf(full, portrait, tall).filter { (find(picker, it) as RadioButton).isChecked }
                 check(checked == listOf(current)) { "Display $display selected $checked, expected $current" }
                 check(checkNotNull(find(picker, next)).performClick())
@@ -446,10 +555,10 @@ class ViewerInstrumentation : Instrumentation() {
         }
     }
 
-    private fun actionWindow(label: String): View =
+    private fun actionWindow(activity: Activity, label: String): View =
         WindowInspector.getGlobalWindowViews().last { it.isShown && find(it, label) != null }.also {
             val params = it.layoutParams as WindowManager.LayoutParams
-            check(params.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            checkCaptureProtection(activity, params.flags)
         }
 
     private fun saveUiFixture(name: String, root: ViewGroup, inputs: InputController, dialog: View? = null) {
@@ -531,6 +640,18 @@ class ViewerInstrumentation : Instrumentation() {
                 @Suppress("UNCHECKED_CAST")
                 val panels = field(workspace, "panels") as Map<Int, Any>
                 check(panels.size == 5)
+                check(!workspace.allowScreenRecording)
+                for (allow in listOf(true, false)) {
+                    val previous = panels.toMap()
+                    workspace.allowScreenRecording = allow
+                    for (plane in planes) {
+                        val old = previous.getValue(plane.slot)
+                        val next = panels.getValue(plane.slot)
+                        check((field(old, "view") as View).visibility == View.GONE)
+                        check((field(old, "entity") as PanelEntity).parent == null)
+                        check(field(old, "view") !== field(next, "view") && field(next, "plane") == plane)
+                    }
+                }
                 val first = field(panels.getValue(0), "entity") as PanelEntity
                 workspace.update(planes.map { if (it.slot == 0) it.copy(x = -.25f, size = Size(.65f, .42f)) else it })
                 check(abs(first.getPose().translation.x + .25f) < .01f)
@@ -605,7 +726,7 @@ class ViewerInstrumentation : Instrumentation() {
         }
         val settings = "Help"
         await { WindowInspector.getGlobalWindowViews().any { it.isShown && find(it, settings) != null } }
-        runOnMainSync { check(checkNotNull(find(actionWindow(settings), settings)).performClick()) }
+        runOnMainSync { check(checkNotNull(find(actionWindow(activity, settings), settings)).performClick()) }
         val label = "Back to Settings"
         await { WindowInspector.getGlobalWindowViews().any { it.hasWindowFocus() && find(it, label) != null } }
         pressBackToHome()

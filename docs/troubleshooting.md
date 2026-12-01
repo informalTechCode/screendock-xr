@@ -6,6 +6,7 @@ Start in **Controls** and select the affected display. The capture status, **Sel
 
 | What you see | What to check |
 | --- | --- |
+| The feed is visible in the viewer but blank in a screen recording or screenshot | The viewer protects its picture by default. To record it, turn on **Controls → Settings → Developer tools → Allow screen recording** in each viewer you want to include. [Recording a feed](user-guide.md#record-a-feed) |
 | Empty input picker | Leave **Controls → Select input** open while you connect the card. New cards appear as Android exposes their USB video interfaces. Check other display tabs for an existing assignment. If the card appears only when connected directly, follow the [dongle checks](usb-connections.md#when-a-card-is-missing-through-a-dongle). |
 | Another app prompts on plug-in, but ScreenDock XR does not | ScreenDock XR requests capture access when starting with a sole card or after **Controls → Select input**. The viewer must be focused for the automatic attempt. An existing grant skips the USB prompt. A plug-in chooser can also be Android asking which app to launch for an attached device. |
 | **Waiting for USB access** or **USB capture access denied** | Approve the Android USB prompt for the correct card. Review ScreenDock XR’s Camera permission in Android app settings and select the card again. ScreenDock XR and Companion request their own grants. |
@@ -42,12 +43,13 @@ See [audio compatibility and timing](audio.md) for the supported UAC formats and
 
 | Symptom | What to check |
 | --- | --- |
-| Companion stops when you leave its window | Keep both windows visible in an OS multi-window layout or Aura Home Space. A fully covered or backgrounded app releases capture. Return to its window and select the input again. |
-| Only one floating workspace opens on Aura | One app can own Full Space. Add displays within that app or return both apps to Home Space for two app windows. |
+| Companion stops when you leave its window | Keep both windows visible in an OS multi-window layout or Aura Home Space for continuous capture. A fully backgrounded viewer releases capture and reopens its assigned card when visible and unlocked. If the card was reconnected or its grant expired, use **Select input** in Companion. |
+| Only one floating workspace opens on Aura | One app can own Full Space. Add displays within that app or open Primary, Companion and Companion 2 in Home Space for three independent windows. |
+| **Workspace unavailable** names a viewer that could not confirm release | Update all installed ScreenDock viewers to the same build and try entering the workspace again. You can reopen a viewer that already closed from the app launcher. |
 | A paired setup cannot restore both displays | Install matching releases of both viewers. In Home Space, keep both windows visible, check each card’s USB grant and choose any missing or ambiguous assignments. |
 | **External display unavailable** | Verify the phone, adapter, dock and glasses form a compatible video-output path. The glasses must appear as a separate Android display for this workspace. |
 | **This display does not advertise secure surfaces** | Try a compatible secure external display path. The viewer requires Android’s secure-display capability for an external presentation. |
-| **External display is busy** | Close the external workspace in the other viewer. The two APKs share the external presentation lease. |
+| **External display is busy** | One viewer at a time can present on the external display. Confirm **Enter Workspace** to close the other matching viewers. If an older viewer or another build still has an external workspace open, close it there and retry in the viewer you want to use. |
 | **Move screen** is missing or dimmed on the phone | Open the external workspace. If the glasses show tiles, choose **Controls → Glasses controls → Use spatial layout**. In **Controls**, select a display tab with a live input, then tap **Done**. The trackpad shows **Move screen** for that display. If a screen is out of sight, choose **Glasses controls → Recenter**. [Trackpad gestures](window-behavior.md#ordinary-android-external-glasses) |
 | Picture displays but head turns do not move it | Confirm your exact glasses model in the [support matrix](glasses-support.md), select it under **Glasses controls**, grant USB tracking access and wait for a valid pose. Unsupported models use display-only output when the display path works. |
 | **Unconfirmed stereo geometry** | Use the glasses’ controls to return to 2D and reopen the workspace. Stereo needs both a confirmed glasses mode and a matching Android display raster. |

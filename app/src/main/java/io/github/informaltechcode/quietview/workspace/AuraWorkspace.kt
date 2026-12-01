@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 package io.github.informaltechcode.quietview.workspace
 
-import android.os.Build
+import android.app.KeyguardManager
 import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
@@ -41,11 +44,16 @@ import kotlin.math.abs
 
 private const val DISPLAY_SETBACK_METERS = .60f
 private const val MIN_QUICK_SETTINGS_WIDTH_METERS = .72f
+private const val ENTRY_RECOMMENDATION_GRACE_MS = 1_000L
 
 interface NativeWorkspace : AutoCloseable {
     val available: Boolean
     val active: Boolean
+    val fullSpaceBeforeSleep: Boolean
     val status: String
+    var allowScreenRecording: Boolean
+    fun suspendForSleep()
+    fun restoreAfterSleep(fullSpace: Boolean)
     fun toggle()
     fun recenter(): Boolean
     val quickSettingsOpen: Boolean
@@ -66,6 +74,16 @@ class AuraWorkspace(
     private val changed: () -> Unit,
 ) : NativeWorkspace {
     private val panels = mutableMapOf<Int, SpatialPanel>()
+    override var allowScreenRecording = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (panels.isEmpty()) return
+            // SceneCore hosts the SurfaceView in its own window. Set security before creating each host.
+            val current = panels.values.map { it.plane }
+            disposePanels()
+            update(current)
+        }
     private var root: Entity? = null
     private var rowReference: Entity? = null
     private var session: Session? = null
@@ -80,6 +98,10 @@ class AuraWorkspace(
     override val quickSettingsOpen get() = settingsAnchor?.quickSlot != null
     private var controllerHandles: ControllerHandles? = null
     private var enteringFullSpace = false
+    private var sleeping = false
+    private var lostFullSpaceAtLock = false
+    private var entryRecommendationDeadline = 0L
+    override val fullSpaceBeforeSleep get() = active || lostFullSpaceAtLock
     private var homeAspectRatio = SpatialWindow.NO_PREFERRED_ASPECT_RATIO
     private var homeAspectAvailable = true
     override var available = false
@@ -94,6 +116,7 @@ class AuraWorkspace(
         if (next != active) {
             active = next
             if (next) {
+                if (sleeping || entryRecommendationDeadline != 0L) expectEntryRecommendation()
                 enteringFullSpace = true
                 val scene = session?.scene
                 scene?.mainPanelEntity?.let {
@@ -106,6 +129,8 @@ class AuraWorkspace(
                 session?.let { controllerHandles = ControllerHandles(it) }
                 status = "Android XR · Full Space"
             } else {
+                entryRecommendationDeadline = 0L
+                if (sleeping || !screenUnlocked()) lostFullSpaceAtLock = true
                 settingsAnchor = null
                 controllerHandles?.close()
                 controllerHandles = null
@@ -141,13 +166,18 @@ class AuraWorkspace(
                     rowReference = Entity.create(current, "Display row reference", referencePose, workspaceRoot)
                     scene.setSpaceChangedListener { event ->
                         recommended = event.recommendedPose
+                        // The entry recommendation and capabilities arrive on separate callbacks.
+                        // Its delivery may trail the first rendered frame on any Full Space entry.
+                        val entry = SystemClock.uptimeMillis() < entryRecommendationDeadline
+                        entryRecommendationDeadline = 0L
+                        if (sleeping || !screenUnlocked()) return@setSpaceChangedListener
                         if (active) {
                             // A mode transition also supplies a pose. Restore the user's placed
                             // panels when entering; a recenter in Full Space arranges the live row.
-                            if (!enteringFullSpace && scene.keyEntity === rowReference) recenter()
+                            if (!entry && !enteringFullSpace && scene.keyEntity === rowReference) recenter()
                             else positionWorkspace()
                         }
-                        else {
+                        else if (!entry) {
                             home = event.recommendedPose
                             homeScale = event.recommendedScale
                             scene.mainPanelEntity.setPose(home, Space.ACTIVITY)
@@ -178,19 +208,56 @@ class AuraWorkspace(
         }
     }
 
+    private fun screenUnlocked() = activity.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+        activity.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+
+    private fun expectEntryRecommendation() {
+        // A runtime that omits its entry callback must still honor later headset recenter events.
+        entryRecommendationDeadline = SystemClock.uptimeMillis() + ENTRY_RECOMMENDATION_GRACE_MS
+    }
+
+    override fun suspendForSleep() {
+        sleeping = true
+        if (active) {
+            lostFullSpaceAtLock = true
+            update(emptyList())
+        }
+    }
+
+    override fun restoreAfterSleep(fullSpace: Boolean) {
+        sleeping = false
+        lostFullSpaceAtLock = false
+        if (!fullSpace) {
+            entryRecommendationDeadline = 0L
+            return
+        }
+        if (!active) {
+            expectEntryRecommendation()
+            session?.scene?.requestFullSpace()
+        } else {
+            enteringFullSpace = true
+            positionWorkspace()
+            activity.window.decorView.postOnAnimation { enteringFullSpace = false }
+        }
+    }
+
     override fun toggle() {
         val scene = session?.scene ?: return
         if (active) {
+            entryRecommendationDeadline = 0L
             settingsAnchor = null
             scene.keyEntity = scene.mainPanelEntity
             scene.mainPanelEntity.setPose(home, Space.ACTIVITY)
             scene.mainPanelEntity.setScale(homeScale, Space.ACTIVITY)
             scene.requestHomeSpace()
-        } else scene.requestFullSpace()
+        } else {
+            expectEntryRecommendation()
+            scene.requestFullSpace()
+        }
     }
 
     override fun recenter(): Boolean {
-        if (!active || session == null) return false
+        if (!active || sleeping || session == null) return false
         val row = centeredRow(panels.values.map { it.plane })
         if (row.isNotEmpty()) {
             update(row)
@@ -215,7 +282,7 @@ class AuraWorkspace(
     }
 
     override fun placeSettingsAt(slot: Int, point: PanelPoint, quick: Boolean) {
-        if (!active) return
+        if (!active || sleeping) return
         val scene = session?.scene ?: return
         val feed = panels[slot]?.entity ?: return
         val size = feed.size
@@ -290,7 +357,7 @@ class AuraWorkspace(
     }
 
     override fun update(planes: List<Plane>) {
-        if (!active) return
+        if (!active || (sleeping && planes.isNotEmpty())) return
         val xr = session ?: return
         val parent = root ?: return
         val wanted = planes.mapTo(mutableSetOf()) { it.slot }
@@ -299,7 +366,7 @@ class AuraWorkspace(
             val existing = panels[plane.slot]
             if (existing?.plane == plane) continue
             if (existing == null) {
-                val view = SceneView(activity, frames, onFailure = {
+                val view = SceneView(activity, frames, secure = !allowScreenRecording, onFailure = {
                     status = "Android XR · live panel renderer unavailable"
                     changed()
                 })

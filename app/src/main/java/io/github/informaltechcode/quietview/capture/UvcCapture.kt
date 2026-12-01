@@ -10,7 +10,6 @@ import java.io.Closeable
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -26,13 +25,10 @@ object UvcCapture {
     fun devices(attached: Collection<UsbDevice>): List<UsbDevice> = attached.filter(UvcDescriptors::isCameraDevice)
         .sortedWith(compareBy({ it.productName.orEmpty() }, { it.vendorId }, { it.productId }, { it.deviceName }))
 
-    fun balanced(modes: List<VideoMode>, simultaneousInputs: Int): VideoMode? =
-        UvcDescriptors.balanced(modes, simultaneousInputs)
-
     /** Negotiation is synchronous. On success the session exclusively owns the open USB descriptor. */
     fun open(connection: UsbDeviceConnection, mode: VideoMode, allowKernelHandoff: Boolean = false): UvcSession {
-        if (!FrameMemory.reserve(mode.reservedBytes)) throw captureError(12)
         var handle = 0L
+        var reservation = 0L
         try {
             val endpointValues = mode.endpoints.flatMap {
                 listOf(it.alternate, it.address, it.transferType, it.bytesPerService)
@@ -44,17 +40,27 @@ object UvcCapture {
             )
             if (isUsbError(opened)) throw captureError(-opened.toInt())
             handle = opened
+            val frameCapacity = NativeUsb.videoFrameCapacity(handle)
+            val requiredBytes = mode.reservedBytes(frameCapacity)
+            if (!FrameMemory.reserve(requiredBytes)) throw captureError(12)
+            reservation = requiredBytes
+            val allocation = NativeUsb.allocateVideoFrame(handle)
+            if (allocation < 0) throw captureError(-allocation)
             val clock = NativeUsb.videoClock(handle).takeIf { it in 1_000..200_000_000 } ?: mode.clockHz
             val speed = UsbSpeed.entries.getOrElse(NativeUsb.videoSpeed(handle)) { UsbSpeed.UNKNOWN }
-            val session = UvcSession(handle, mode, speed, NativeUsb.videoKernelHandoff(handle), clock)
+            val session = UvcSession(
+                handle, mode, speed, NativeUsb.videoKernelHandoff(handle), clock, frameCapacity, reservation,
+            )
             // The native duplicate is now the only reference to this USB file description. A
             // separate audio open has its own file description and completion queue.
             connection.close()
+            handle = 0L
+            reservation = 0L
             session.start()
             return session
         } catch (failure: Throwable) {
             if (handle != 0L) NativeUsb.closeVideo(handle)
-            FrameMemory.release(mode.reservedBytes)
+            if (reservation != 0L) FrameMemory.release(reservation)
             throw failure
         }
     }
@@ -116,13 +122,15 @@ class UvcSession internal constructor(
     val speed: UsbSpeed,
     val kernelHandoff: Boolean,
     clockHz: Long,
+    private val frameCapacity: Int,
+    private val reservation: Long,
 ) : Closeable {
     private val nativeLock = Any()
     private val frameLock = Object()
     private val closed = AtomicBoolean(false)
     private val workers = AtomicInteger(2)
     private val terminated = CountDownLatch(1)
-    private var encodedSlots = Array(2) { EncodedSlot(mode.maximumFrameBytes) }
+    private var encodedSlots = Array(2) { EncodedSlot(frameCapacity) }
     private val decodedSlots = Array(3) { DecodedSlot() }
     private val clock = FrameClock(clockHz, mode.frameIntervalNanos)
     private val staleNanos = (mode.frameIntervalNanos * 4).coerceIn(200_000_000L, 4_000_000_000L)
@@ -144,13 +152,19 @@ class UvcSession internal constructor(
         private set
 
     internal fun start() {
-        val decoder = Thread(::decode, "ScreenDock XR video decode")
-        val transport = Thread(::transport, "ScreenDock XR USB video")
-        decoder.start()
+        var decoderStarted = false
         try {
-            transport.start()
+            Thread(::decode, "ScreenDock XR video decode").start()
+            decoderStarted = true
+            Thread(::transport, "ScreenDock XR USB video").start()
         } catch (failure: Throwable) {
             close()
+            synchronized(nativeLock) {
+                NativeUsb.closeVideo(nativeHandle)
+                nativeHandle = 0L
+            }
+            if (!decoderStarted) workerStopped()
+            workerStopped()
             throw failure
         }
     }
@@ -175,7 +189,7 @@ class UvcSession internal constructor(
         return synchronized(frameLock) {
             CaptureStats(
                 native[0], native[1], native[2], rejected, decodeFailures, dropped, decoded,
-                clockConfidence, driftPpm, clockUncertainty, mode.reservedBytes,
+                clockConfidence, driftPpm, clockUncertainty, reservation,
             )
         }
     }
@@ -193,8 +207,8 @@ class UvcSession internal constructor(
         }
     }
 
-    /** Wait off the main thread before opening a new mode on the same USB interface. */
-    fun awaitStopped(timeoutMillis: Long = 2_000): Boolean = terminated.await(timeoutMillis, TimeUnit.MILLISECONDS)
+    /** A slot can report release only after the transport has actually closed its native USB handle. */
+    internal fun awaitStopped() = terminated.await()
 
     internal fun release(slot: DecodedSlot) = synchronized(frameLock) {
         check(slot.users > 0)
@@ -205,7 +219,7 @@ class UvcSession internal constructor(
 
     @Suppress("unused") // Called by the USB worker through JNI. The native buffer is borrowed.
     private fun nativeFrame(buffer: ByteBuffer, length: Int, received: Long, pts: Long, scr: Long, sof: Int, sequence: Long) {
-        if (closed.get() || length !in 1..mode.maximumFrameBytes) return
+        if (closed.get() || length !in 1..frameCapacity) return
         val target = synchronized(frameLock) {
             val queued = pending
             if (queued != null) {
@@ -383,7 +397,7 @@ class UvcSession internal constructor(
     private fun releaseReservationIfDone() {
         if (!released && workers.get() == 0 && decodedSlots.none { it.users != 0 }) {
             released = true
-            FrameMemory.release(mode.reservedBytes)
+            FrameMemory.release(reservation)
         }
     }
 
@@ -477,6 +491,8 @@ internal object NativeUsb {
         fd: Int, interfaceId: Int, controlInterfaceId: Int, version: Int, format: Int, frame: Int, interval: Int,
         capacity: Int, endpoints: IntArray, allowKernelHandoff: Boolean, singleControlStream: Boolean,
     ): Long
+    external fun videoFrameCapacity(handle: Long): Int
+    external fun allocateVideoFrame(handle: Long): Int
     external fun videoClock(handle: Long): Long
     external fun videoSpeed(handle: Long): Int
     external fun videoKernelHandoff(handle: Long): Boolean

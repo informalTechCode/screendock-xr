@@ -191,7 +191,7 @@ internal class ViewerAudioFocus(
     }
 }
 
-/** Primary arbitrates both independent viewers. The elected viewer requests focus under its own UID. */
+/** Primary coordinates participating viewers. The elected viewer requests focus under its own UID. */
 internal object ViewerFocusBroker {
     private val ui = Handler(Looper.getMainLooper())
     private val members = linkedMapOf<IBinder, Member>()

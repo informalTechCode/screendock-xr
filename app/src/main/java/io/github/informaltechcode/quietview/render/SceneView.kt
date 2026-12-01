@@ -18,12 +18,13 @@ import java.util.concurrent.atomic.AtomicReference
 
 data class RenderScene(val planes: List<Plane> = emptyList(), val spatial: Boolean = false, val brightness: Int = 100)
 
-/** A secure destination. Its display-paced worker owns all EGL and texture resources. */
+/** Its display-paced worker owns all EGL and texture resources. */
 class SceneView(
     context: Context,
     private val frames: FrameAccess,
     private val camera: (Long, Int, Int) -> CameraView = { _, _, _ -> CameraView() },
     private val queryCameraForFlat: Boolean = false,
+    secure: Boolean = true,
     private val onFailure: () -> Unit = {},
 ) : SurfaceView(context), SurfaceHolder.Callback {
     private val scene = AtomicReference(RenderScene())
@@ -31,7 +32,7 @@ class SceneView(
     internal var pointer: ScenePointer? = null
 
     init {
-        setSecure(true)
+        setSecure(secure)
         holder.addCallback(this)
         isFocusable = false
     }

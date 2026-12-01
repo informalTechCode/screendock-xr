@@ -18,6 +18,7 @@ BASE_ID = "io.github.informaltechcode.quietview"
 VARIANTS = {
     "primary": (BASE_ID, "ScreenDock XR"),
     "companion": (BASE_ID + ".companion", "ScreenDock XR Companion"),
+    "companion2": (BASE_ID + ".companion2", "ScreenDock XR Companion 2"),
 }
 ABI_MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET")
@@ -100,14 +101,14 @@ def backup_rules(aapt2, apk, resource_id):
 
 
 def viewer_access_policy(manifest, app, expected_id):
-    primary, companion = (item[0] for item in VARIANTS.values())
-    require(expected_id in {primary, companion}, "Unrecognized release viewer")
-    peer_id = companion if expected_id == primary else primary
+    viewer_ids = {package for package, _ in VARIANTS.values()}
+    require(expected_id in viewer_ids, "Unrecognized release viewer")
+    peers = viewer_ids - {expected_id}
     own_permission = f"{expected_id}.PEER_ACCESS"
-    peer_permission = f"{peer_id}.PEER_ACCESS"
+    peer_permissions = [f"{package}.PEER_ACCESS" for package in peers]
     requested = [item for item in manifest.children if item.name.startswith("uses-permission")]
     permissions = sorted(item.get("name", "") for item in requested)
-    require(permissions == sorted((*VIEWER_PERMISSIONS, peer_permission)) and
+    require(permissions == sorted((*VIEWER_PERMISSIONS, *peer_permissions)) and
             all(item.name == "uses-permission" and set(item.attrs) == {ANDROID + "name"} for item in requested),
             f"Unexpected viewer permissions: {permissions}")
 
@@ -119,9 +120,9 @@ def viewer_access_policy(manifest, app, expected_id):
     require(not any(item.name in {"permission-tree", "permission-group", "instrumentation"}
                     for item in manifest.children), "Unexpected manifest declaration")
     queries = child(manifest, "queries")
-    peer_package = child(queries, "package")
-    require(len(queries.children) == 1 and peer_package.get("name") == peer_id,
-            "Package visibility must name only the paired viewer")
+    require(len(queries.children) == len(peers) and
+            {item.get("name") for item in queries.children if item.name == "package"} == peers,
+            "Package visibility must name both other suite viewers")
 
     components = {"activity", "activity-alias", "service", "receiver", "provider"}
     entries = [item for item in app.children if item.name in components]
@@ -238,8 +239,8 @@ def main():
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--version-code", required=True, type=int)
     parser.add_argument("--version-name", required=True)
-    parser.add_argument("--primary", required=True, type=Path)
-    parser.add_argument("--companion", required=True, type=Path)
+    for variant in VARIANTS:
+        parser.add_argument("--" + variant, required=True, type=Path)
     parser.add_argument("--signed", action="store_true")
     parser.add_argument("--report", required=True, type=Path)
     args = parser.parse_args()

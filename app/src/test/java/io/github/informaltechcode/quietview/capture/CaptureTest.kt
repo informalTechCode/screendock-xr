@@ -77,6 +77,19 @@ class CaptureTest {
         assertEquals(film, UvcDescriptors.balanced(listOf(film), 1))
     }
 
+    @Test fun automaticPrefersFullHdThirtyEvenWithSeveralInputs() {
+        val source = UvcDescriptors.parse(videoConfiguration(), 1).first { it.format == VideoFormat.MJPEG }
+        val fullHd = source.copy(width = 1920, height = 1080, interval100ns = 333_667, format = VideoFormat.YUY2)
+        val faster = fullHd.copy(interval100ns = 166_667, format = VideoFormat.MJPEG)
+        val smaller = source.copy(width = 1280, height = 720, interval100ns = 333_333)
+        val choices = listOf(smaller, faster, fullHd)
+        assertEquals(fullHd, UvcDescriptors.balanced(choices, 1))
+        assertEquals(fullHd, UvcDescriptors.balanced(choices, 4, preferText = true))
+        assertEquals(fullHd, UvcDescriptors.balanced(choices, 4))
+        assertEquals(smaller, UvcDescriptors.balanced(choices, 4, severeThermalPressure = true))
+        assertEquals(smaller, UvcDescriptors.balanced(listOf(smaller, faster), 4))
+    }
+
     @Test fun continuousFrameIntervalsOfferOnlySupportedThirtyAndSixtySteps() {
         fun rates(min: Int, max: Int, step: Int): List<ResolutionRate> {
             val range = videoFrame(7, 1920, 1080, 2_000_000, min, max, step).apply { this[25] = 0 }

@@ -185,6 +185,11 @@ class AudioPlayback(
         focus.close()
     }
 
+    /** After hide, wait until the audio worker has closed its USB audio interface. */
+    internal fun afterRelease(ready: () -> Unit) {
+        worker.execute { handler.post(ready) }
+    }
+
     private fun haltStream() {
         testTone.stop()
         generation.incrementAndGet()

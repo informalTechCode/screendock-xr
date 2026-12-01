@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package io.github.informaltechcode.quietview
 
+import android.app.Presentation
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -10,6 +12,7 @@ import android.view.Display
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.SeekBar
@@ -99,12 +102,19 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
     try {
         tap("Controls")
         tap("Open external workspace")
+        tap(display.name)
+        tap("Cancel")
+        mainCall { check(!external.isPresenting && view.visibility != View.VISIBLE) }
+        tap("Controls")
+        tap("Open external workspace")
+        tap(display.name)
         mainCall {
             layout.replace(listOf(left, right))
             feeds.set(0, source)
             feeds.set(1, source)
         }
-        tap(display.name)
+        tap("Enter Workspace")
+        await { external.isPresenting }
         val pointer = mainCall {
             check(view.visibility == View.VISIBLE && preview.visibility == View.GONE)
             checkNotNull(external.pointer)
@@ -201,8 +211,63 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         tap("Refresh rate")
         tap("Automatic")
         await { external.refreshRates()?.preferredModeId == 0 }
+        tap("Refresh rate")
+        tap(advertised.rateLabel)
+        await { external.refreshRates()?.preferredModeId == advertised.id }
         tap("Done")
+
+        val lease = field(external, "lease")
+        fun presentation() = field(external, "presentation") as Presentation
+        fun secure(panel: Presentation) = checkNotNull(panel.window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        mainCall { check(!external.allowScreenRecording && secure(presentation())) }
+        for (allow in listOf(true, false)) {
+            mainCall {
+                val previousPanel = presentation()
+                external.allowScreenRecording = allow
+                val current = presentation()
+                check(!previousPanel.isShowing && current.isShowing && secure(current) == !allow)
+                check(field(current, "scene") !== field(previousPanel, "scene"))
+                check(field(external, "lease") === lease && external.pointer === pointer)
+                check(external.brightness == 55 && external.refreshRates()?.preferredModeId == advertised.id)
+            }
+            await { (field(presentation(), "scene") as View).isAttachedToWindow }
+        }
+
+        tap("Controls")
+        tap("Glasses controls")
+        tap("Use tiled view")
+        val beforeSleep = mainCall { layout.visible }
+        val events = field(activity, "lockEvents") as BroadcastReceiver
+        fun screenEvent(action: String) = mainCall { events.onReceive(activity, Intent(action)) }
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        mainCall {
+            check(!external.isPresenting && field(activity, "screenAvailable") == false)
+            // Live USB workers release their sources on sleep and reopen asynchronously on wake.
+            feeds.set(0, null)
+            feeds.set(1, null)
+        }
+        screenEvent(Intent.ACTION_SCREEN_ON)
+        await { external.isPresenting }
+        val resumed = mainCall {
+            val panel = field(external, "presentation") as Presentation
+            check(panel.display.displayId == display.displayId)
+            check(external.brightness == 55 && external.refreshRates()?.preferredModeId == advertised.id)
+            check(view.visibility == View.VISIBLE && preview.visibility == View.GONE)
+            check(field(activity, "externalTiles") == true && field(activity, "selected") == 1)
+            check(layout.visible == beforeSleep)
+            feeds.set(0, source)
+            feeds.set(1, source)
+            controller.rescan()
+            checkNotNull(external.pointer)
+        }
+        screenEvent(Intent.ACTION_USER_PRESENT)
+        await { external.pointer === resumed && resumed.hits.target(0) != null && resumed.hits.target(1) != null &&
+            resumed.hits.target(1, PanelHandle.MOVE) == null }
+
         tap("Exit workspace")
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        screenEvent(Intent.ACTION_USER_PRESENT)
         mainCall {
             check(!external.isPresenting && view.visibility == View.GONE && preview.visibility == View.VISIBLE)
         }

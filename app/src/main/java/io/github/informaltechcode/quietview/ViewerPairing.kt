@@ -28,8 +28,9 @@ internal class ViewerPairing(
     private val requestCamera: () -> Unit,
     private val redraw: () -> Unit,
 ) : PeerHost {
-    val peer = PeerLink(activity, redraw)
-    private val companion = isCompanion(activity.packageName)
+    val peers = peerPackages(activity.packageName).map { PeerLink(activity, it, redraw) }
+    val peer get() = peers.first()
+    fun owner(key: String): PeerLink? = peers.firstOrNull { it.owner(key) }
     private val hints = mutableMapOf<Int, SavedInput>()
     private var prepareUntil = 0L
     private var preparing: Boolean
@@ -40,12 +41,29 @@ internal class ViewerPairing(
     private var awaitingOwnerSince = 0L
     private var waitingForCamera = false
     private val heldStatuses = setOf(InputStatus.PERMISSION, InputStatus.OPENING, InputStatus.ACTIVE)
-    val menus = SetupMenus(dialogs, SetupLibrary(activity), peer, companion, home, visible, ::saved,
+    val menus = SetupMenus(dialogs, SetupLibrary(activity), peers, activity.packageName, home, visible, ::saved,
         { inputs.rescan(); inputs.devices }, inputs::name, ::restore)
+
+    fun registerWorkspaceClose(close: (() -> Unit) -> Unit) = WorkspaceHandoff.register(this, close)
+    fun unregisterWorkspaceClose(afterReleases: (() -> Unit) -> Unit) = WorkspaceHandoff.unregister(this, afterReleases)
+
+    fun closeOtherViewersForWorkspace(done: (List<String>) -> Unit) {
+        val requestedAt = WorkspaceHandoff.begin(activity.packageName)
+        if (requestedAt == null) { done(peers.map { it.name }); return }
+        val failed = mutableListOf<String>()
+        var remaining = peers.size
+        for (peer in peers) peer.closeForWorkspace(requestedAt) { released ->
+            if (!released) failed += peer.name
+            if (--remaining == 0) {
+                val current = WorkspaceHandoff.finish(requestedAt)
+                done(if (current) failed else peers.map { it.name })
+            }
+        }
+    }
 
     fun show() {
         PeerSession.host = this
-        peer.start()
+        peers.forEach { it.start() }
         PeerSession.deliver()
     }
 
@@ -54,11 +72,11 @@ internal class ViewerPairing(
         waitingForCamera = false
         preparing = false
         if (PeerSession.host === this) { PeerSession.host = null; PeerSession.clear() }
-        peer.stop()
+        peers.forEach { it.stop() }
     }
 
     fun tick() {
-        peer.poll()
+        peers.forEach { it.poll() }
         if (jobs.isEmpty() || preparing || waitingForCamera || inputs.slots.any { it.status == InputStatus.PERMISSION }) return
         val (input, key) = jobs.first()
         fun waitForWindow() {
@@ -72,7 +90,7 @@ internal class ViewerPairing(
         }
         val device = inputs.devices.firstOrNull { it.connectionKey == key }
         // The last status reply can precede the remote viewer's confirmed release.
-        if (device != null && peer.owner(key)) {
+        if (device != null && owner(key) != null) {
             val now = SystemClock.elapsedRealtime()
             if (awaitingOwnerSince == 0L) awaitingOwnerSince = now
             if (now - awaitingOwnerSince < 2_000L) return
@@ -80,7 +98,7 @@ internal class ViewerPairing(
         awaitingOwnerSince = 0L
         if (device != null && !inputs.stillGranted(device) && !activity.hasWindowFocus()) { waitForWindow(); return }
         jobs.removeFirst()
-        if (matches(device, input) && !peer.owner(key)) {
+        if (matches(device, input) && owner(key) == null) {
             inputs.select(input.plane.slot, requireNotNull(device), input.mode)
         } else setMissing(input, if (device == null) "Missing card" else "Card unavailable")
     }
@@ -149,7 +167,7 @@ internal class ViewerPairing(
                         preparing = false
                         if (ack == null) { applyRestore(before); problem() } else {
                             applyRestore(local)
-                            if (!peer.status.optBoolean("visible") && !peer.launch()) problem()
+                            if (home() && !peer.status.optBoolean("visible") && !peer.launch()) problem()
                         }
                     }
                 }
@@ -171,7 +189,7 @@ internal class ViewerPairing(
                 slot.preference == saved.mode
             if (!keep && slot.status != InputStatus.EMPTY) inputs.stop(slot.index)
         }
-        inputs.afterReleases(ready)
+        inputs.afterReleases(ready = ready)
     }
 
     override fun applyRestore(data: JSONObject) {

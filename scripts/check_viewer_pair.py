@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Exercise the isolated Companion and signed-peer IPC paths on a dedicated Android emulator."""
+"""Exercise the three-viewer suite and its original paired setup workflow on a dedicated Android emulator."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "io.github.informaltechcode.quietview"
 PRIMARY = BASE + ".debug"
 COMPANION = BASE + ".companion.debug"
+COMPANION2 = BASE + ".companion2.debug"
 
 
 def main():
@@ -21,11 +22,14 @@ def main():
     parser.add_argument("--serial", help="Target emulator serial; auto-selects a sole connected emulator")
     parser.add_argument("--release-primary", type=Path, help="Also test isolation from this signed ScreenDock XR APK")
     parser.add_argument("--release-companion", type=Path)
+    parser.add_argument("--release-companion2", type=Path)
     parser.add_argument("--reset-debug-primary", action="store_true",
                         help="Temporarily uninstall an existing debug Primary on the test emulator, keeping its data")
     args = parser.parse_args()
     if bool(args.release_primary) != bool(args.release_companion):
         parser.error("Supply both release APKs or neither")
+    if args.release_companion2 and not args.release_primary:
+        parser.error("--release-companion2 requires the other two release APKs")
     client = [args.adb]
     if args.port is not None:
         client.extend(["-P", str(args.port)])
@@ -45,7 +49,7 @@ def main():
         serial = rows[0]
     client.extend(["-s", serial])
     if not serial.startswith("emulator-") or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
-        parser.error("The two-viewer fixture requires a dedicated Android emulator")
+        parser.error("The viewer suite fixture requires a dedicated Android emulator")
 
     def installed(package):
         return "package:" + package in adb("shell", "pm", "list", "packages", package).splitlines()
@@ -54,15 +58,18 @@ def main():
         output = adb("shell", "am", "instrument", "-w", "-r", "-e", "peer_case", case,
                      f"{package}.test/{BASE}.ViewerInstrumentation")
         if "1/1 checks passed" not in output or f"test=peer-{case}" not in output or "INSTRUMENTATION_STATUS_CODE: -2" in output:
-            raise RuntimeError(f"Two-viewer {case} check failed\n{output}")
-        print(f"Two-viewer {case} check passed for {package}.")
+            raise RuntimeError(f"Viewer {case} check failed for {package}\n{output}")
+        print(f"Viewer {case} check passed for {package}.")
 
     apks = ROOT / "app/build/outputs/apk"
     primary = apks / "primary/debug/app-primary-debug.apk"
     companion = apks / "companion/debug/app-companion-debug.apk"
     tests = apks / "androidTest/companion/debug/app-companion-debug-androidTest.apk"
     primary_tests = apks / "androidTest/primary/debug/app-primary-debug-androidTest.apk"
-    for apk in [primary, companion, primary_tests, tests, args.release_primary, args.release_companion]:
+    companion2 = apks / "companion2/debug/app-companion2-debug.apk"
+    companion2_tests = apks / "androidTest/companion2/debug/app-companion2-debug-androidTest.apk"
+    for apk in [primary, companion, primary_tests, tests, companion2, companion2_tests,
+                args.release_primary, args.release_companion, args.release_companion2]:
         if apk is not None and not apk.is_file():
             parser.error(f"Missing APK {apk}")
     existing = installed(PRIMARY)
@@ -87,6 +94,13 @@ def main():
     run_case("restore")
     run_case("paired")
     adb("install", "-r", "-t", primary_tests)
+    adb("install", "-r", "-t", companion2)
+    adb("install", "-r", "-t", companion2_tests)
+    viewers = (PRIMARY, COMPANION, COMPANION2)
+    for initiator in viewers:
+        for viewer in viewers:
+            adb("shell", "am", "force-stop", viewer)
+        run_case("suite", initiator)
     def wait_marker(marker, first):
         deadline = time.monotonic() + 25
         while marker not in adb("shell", "run-as", PRIMARY, "ls", "cache").splitlines():
@@ -117,11 +131,16 @@ def main():
     if args.release_primary is not None:
         adb("install", "-r", args.release_primary)
         adb("install", "-r", args.release_companion)
-        for package in [BASE, BASE + ".companion"]:
+        releases = [BASE, BASE + ".companion"]
+        if args.release_companion2 is not None:
+            adb("install", "-r", args.release_companion2)
+            releases.append(BASE + ".companion2")
+        for package in releases:
             dump = adb("shell", "dumpsys", "package", package)
             if package + ".PEER_ACCESS" not in dump:
                 raise RuntimeError(f"Installed release {package} lacks the peer service permission")
         run_case("cross-build")
+        run_case("cross-build", COMPANION2)
 
 
 if __name__ == "__main__":

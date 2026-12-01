@@ -2,7 +2,7 @@
 
 ## Find the controls
 
-Tap the live picture to open the Controls menu on Android or in Home Space. The screen shows a **Controls** button when there is no live picture. In a spatial workspace the separate controller has a **Controls** button, and the floating video panels show only their picture.
+Tap the live picture to open the Controls menu on Android or in Home Space. A brief hint appears the first time you see a live picture in each viewer. The screen shows a **Controls** button when there is no live picture. In a spatial workspace the separate controller has a **Controls** button, and the floating video panels show only their picture.
 
 Open **Controls → Settings → Help** for the offline shortcut guide, including panel gestures, recentering, the Menu key and how to leave Full Space.
 
@@ -40,13 +40,13 @@ Each viewer saves panel positions, sizes, angles, aspect locks, picture framing 
 
 The viewer starts in Home Space on a supported Android XR runtime. For a single live feed, it requests a Home Space window shape matching the corrected source aspect. Android controls the actual window dimensions and can limit the resize. Under **Display settings**, choose **Allow free window resizing** to clear that preference or **Fit window to source** to enable it again. Tiling uses free resizing because it can display different source shapes. On a regular Android device, window bounds are system-managed. [Android XR preferred aspect ratio](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialWindow)
 
-Choose **Enter workspace** to request native Full Space panels, then **Return to Home Space** to exit. Android XR supplies head tracking and final composition. Only one app can own Full Space at a time. Both variants can operate as separate windows in Home Space if Android keeps both visible.
+Choose **Enter workspace** in the viewer you want to keep. Confirming closes the other open ScreenDock viewers from the same build and releases their capture cards. You can assign those cards to displays here using **Select input**. **Cancel** keeps the current Home Space windows running. Choose **Return to Home Space** to leave Full Space, then reopen either viewer from **Controls**. Android XR supplies head tracking and final composition.
 
-An unfocused, visible window can keep receiving video. When Android stops a fully backgrounded window, or the device locks, the viewer releases input sessions. Return to the viewer and select the card again. The other variant has its own lifecycle and capture sessions. Both variants need different cards for concurrent capture. See the [physical Home Space verification](first-build-debrief.md#physical-aura-results).
+An unfocused, visible window can keep receiving video. When Android stops a fully backgrounded window, or the device locks, the viewer releases input sessions. When visible and unlocked again, each viewer reopens its own previously assigned cards in their display slots if the same attachments and permissions are available. Assign a different card to each viewer for concurrent capture. [Physical Home Space verification](first-build-debrief.md#physical-aura-results)
 
 ## Ordinary Android external glasses
 
-Open **Controls → Open external workspace** and select the glasses. Each live feed opens as a separate screen in the glasses, with a pointer you control by sliding a finger on the phone. You can place screens as soon as a feed is live.
+Open **Controls → Open external workspace** and select the glasses. In the confirmation dialog, choose **Enter Workspace** to close the other matching ScreenDock viewers and release their inputs, or **Cancel** to keep them running. Each live feed in the chosen viewer opens as a separate screen in the glasses, with a pointer you control by sliding a finger on the phone. You can place screens as soon as a feed is live.
 
 | What you want to do | On the phone trackpad |
 | --- | --- |

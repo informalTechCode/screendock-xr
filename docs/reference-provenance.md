@@ -8,7 +8,7 @@ ScreenDock XR inspected upstream [Droid-Deck/DroidDeck `main`](https://github.co
 - [RayNeo provenance](https://github.com/Droid-Deck/DroidDeck/blob/22642605ec907c55d7427b23d212d144e2981129/docs/third-party/rayneo/README.md) and [VITURE V2 provenance](https://github.com/Droid-Deck/DroidDeck/blob/22642605ec907c55d7427b23d212d144e2981129/docs/third-party/viture-v2/README.md)
 - [Optional VITURE SDK](https://github.com/Droid-Deck/DroidDeck/blob/22642605ec907c55d7427b23d212d144e2981129/docs/development/viture-sdk.md) and [Luma Ultra spatial tracking](https://github.com/Droid-Deck/DroidDeck/blob/22642605ec907c55d7427b23d212d144e2981129/docs/development/luma-spatial-tracking.md)
 
-ScreenDock XR's MIT app uses original transport, packet validation, pose math, rendering, and tests. No DroidDeck implementation, tests, shaders, or binary assets are included. DroidDeck's tracked-menu capture workflow discusses mirroring its own UI. ScreenDock XR feeds the live capture textures directly to its compositor. Both viewer builds exclude the proprietary VITURE SDK, camera/VIO tracking, and SteamVR components.
+ScreenDock XR's MIT app uses original transport, packet validation, pose math, rendering, and tests. No DroidDeck implementation, tests, shaders, or binary assets are included. DroidDeck's tracked-menu capture workflow discusses mirroring its own UI. ScreenDock XR feeds the live capture textures directly to its compositor. All three viewer builds exclude the proprietary VITURE SDK, camera/VIO tracking, and SteamVR components.
 
 ## Original protocol references
 
@@ -29,6 +29,8 @@ Optical profile references are [VITURE Pro 2 XR dimensions and 50° FOV](https:/
 The `tracking_claim.cpp` Android USB boundary uses public Linux UAPI definitions in the NDK headers. Its only detach request is the kernel's driver-name-guarded atomic claim, with driver `usbhid`. The [Linux user-space USB API](https://docs.kernel.org/6.12/driver-api/usb/usb.html) and [Android USB host API](https://developer.android.com/develop/connectivity/usb/host) are platform interfaces.
 
 For isochronous video and audio capture, the descriptor parsers read `wBytesPerInterval` from the SuperSpeed companion immediately following the selected endpoint. USB 3.2 section 9.6.7 defines this association and the field layout. [USB-IF USB 3.2 specification, revision 1.1](https://www.usb.org/document-library/usb-32-revision-11-june-2022)
+
+UVC defines the maximum frame size (`dwMaxVideoFrameSize`) in the streaming probe response. ScreenDock XR uses that size when reserving frame buffers. For a fixed bulk endpoint already active at alternate setting zero, it starts transfers after COMMIT. libuvc v0.0.7 provides a reference for this bulk startup sequence. ScreenDock XR verified the sequence on an Elgato Cam Link 4K and Android XR puck. [USB-IF Video Class v1.5](https://www.usb.org/document-library/video-class-v15-document-set) · [libuvc v0.0.7 bulk startup](https://github.com/libuvc/libuvc/blob/68d07a00e11d1944e27b7295ee69673239c00b4b/src/stream.c#L1111-L1155) · [Physical test](hardware-test-matrix.md#cam-link-4k-on-the-aura-puck-november-30-2026)
 
 The two-viewer audio focus messages are ScreenDock XR’s own local protocol. The Android audio focus guide documents the grant, loss, ducking and foreground eligibility rules used by the viewers. [Android audio focus](https://developer.android.com/media/optimize/audio-focus)
 

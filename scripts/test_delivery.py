@@ -13,8 +13,8 @@ def manifest_element(tag, children=(), **attrs):
     return Element(tag, {ANDROID + name: value for name, value in attrs.items()}, list(children))
 
 
-class PairedManifestTest(unittest.TestCase):
-    def manifest(self, viewer, peer):
+class SuiteManifestTest(unittest.TestCase):
+    def manifest(self, viewer, peers):
         filter_ = manifest_element("intent-filter", [
             manifest_element("action", name="android.intent.action.MAIN"),
             manifest_element("category", name="android.intent.category.LAUNCHER"),
@@ -28,28 +28,30 @@ class PairedManifestTest(unittest.TestCase):
             manifest_element("uses-permission", name="android.permission.CAMERA"),
             manifest_element("uses-permission", name="android.permission.ACCESS_NETWORK_STATE"),
             manifest_element("uses-permission", name="android.permission.INTERNET"),
-            manifest_element("uses-permission", name=peer + ".PEER_ACCESS"),
+            *(manifest_element("uses-permission", name=peer + ".PEER_ACCESS") for peer in peers),
             manifest_element("permission", name=viewer + ".PEER_ACCESS", protectionLevel="0x2"),
-            manifest_element("queries", [manifest_element("package", name=peer)]), app,
+            manifest_element("queries", [manifest_element("package", name=peer) for peer in peers]), app,
         ])
 
     def setUp(self):
         self.primary = BASE_ID
         self.companion = BASE_ID + ".companion"
-        self.tree = self.manifest(self.primary, self.companion)
+        self.viewers = {self.primary, self.companion, BASE_ID + ".companion2"}
+        self.tree = self.manifest(self.primary, self.viewers - {self.primary})
         self.app = child(self.tree, "application")
 
     def assertRejected(self):
         with self.assertRaises(ValueError):
             viewer_access_policy(self.tree, self.app, self.primary)
 
-    def test_only_matching_release_peer_is_visible_and_requested(self):
-        for viewer, peer in ((self.primary, self.companion), (self.companion, self.primary)):
+    def test_only_matching_release_peers_are_visible_and_requested(self):
+        for viewer in self.viewers:
             with self.subTest(viewer=viewer):
-                tree = self.manifest(viewer, peer)
+                peers = self.viewers - {viewer}
+                tree = self.manifest(viewer, peers)
                 self.assertEqual(set(viewer_access_policy(tree, child(tree, "application"), viewer)),
                                  {"android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE",
-                                  "android.permission.INTERNET", peer + ".PEER_ACCESS"})
+                                  "android.permission.INTERNET"} | {peer + ".PEER_ACCESS" for peer in peers})
 
     def test_ordinary_permission_or_additional_protection_flags_rejected(self):
         for level in ("0", "1", "0x12"):
@@ -65,7 +67,8 @@ class PairedManifestTest(unittest.TestCase):
         queries = child(self.tree, "queries")
         queries.children.append(manifest_element("intent"))
         self.assertRejected()
-        queries.children = [manifest_element("package", name=self.companion + ".debug")]
+        queries.children.pop()
+        queries.children[0].attrs[ANDROID + "name"] += ".debug"
         self.assertRejected()
 
     def test_missing_service_permission_rejected(self):

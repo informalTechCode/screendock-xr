@@ -12,6 +12,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import io.github.informaltechcode.quietview.capture.connectionKey
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
@@ -40,6 +41,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     private val auraConnection = AtomicReference<AuraEthernet?>()
     @Volatile private var auraInput: AuraInputControl? = null
     private var currentStatus = TrackingStatus.IDLE
+    internal var selectedAttachment: String? = null
+        private set
     private data class BrightnessRequest(val session: Int, val level: Int, val done: (Boolean) -> Unit)
     private val requestedRokidBrightness = AtomicReference<BrightnessRequest?>()
     private var knownRokidBrightness: RokidBrightness? = null
@@ -119,6 +122,12 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         }
     }
 
+    internal fun resumeAfterSleep(attachment: String?) {
+        if (attachment == null || closed) return
+        val device = supportedDevices().firstOrNull { it.connectionKey == attachment } ?: return
+        if (manager?.hasPermission(device) == true) connect(replaceSession(), device)
+    }
+
     fun latest(nowNanos: Long = System.nanoTime()): HeadPose? = timeline.latest(nowNanos)
     fun lastStable(): HeadPose? = timeline.lastStable()
     fun recenter(): Boolean = timeline.recenter(System.nanoTime())
@@ -153,6 +162,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     }
 
     private fun replaceSession(): Int {
+        selectedAttachment = null
         pending?.callback?.cancel()
         pending = null
         timeline = PoseTimeline()
@@ -172,6 +182,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     }
 
     private fun connect(id: Int, device: UsbDevice) {
+        selectedAttachment = device.connectionKey
         status(TrackingStatus.CONNECTING)
         val samples = timeline
         worker.execute {

@@ -99,7 +99,7 @@ internal fun ViewerInstrumentation.checkRestoredViewers(
         await("Coordinator could not bind cold primary") { mainCall { companion.peer.connected } }
         check(request("save", pair.encode()) != null)
         mainCall { companion.menus.show() }
-        tap(pair.name + " · Both viewers")
+        tap(pair.name + " · Primary + Companion")
         tap("Load setup")
         tap("Load setup")
         await("Committed primary setup was not delivered on cold launch") {
@@ -126,7 +126,7 @@ internal fun ViewerInstrumentation.checkRestoredViewers(
             }
         } else mainCall { companion.peer.status.put("home", true) }
         mainCall { companion.menus.show() }
-        tap("Save both viewers")
+        tap("Save Primary and Companion")
         val name = "Test audio choices " + UUID.randomUUID()
         await("Missing setup name field") {
             mainCall {

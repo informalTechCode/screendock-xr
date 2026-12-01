@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 package io.github.informaltechcode.quietview.peer
 
+import android.app.ActivityManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -22,15 +23,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val BASE = "io.github.informaltechcode.quietview"
+private const val COMPANION = "$BASE.companion"
+private const val COMPANION2 = "$BASE.companion2"
+private val viewers = listOf(BASE, COMPANION, COMPANION2)
 internal const val PROTOCOL = 1
-internal fun isCompanion(id: String) = id.removeSuffix(".debug") == "$BASE.companion"
-internal fun peerPackage(id: String): String {
-    val other = if (isCompanion(id)) BASE else "$BASE.companion"
-    return other + if (id.endsWith(".debug")) ".debug" else ""
+internal const val CLOSE_FOR_WORKSPACE = "closeForWorkspace"
+internal fun isSecondCompanion(id: String) = id.removeSuffix(".debug") == COMPANION2
+internal fun isCompanion(id: String) = id.removeSuffix(".debug") == COMPANION || isSecondCompanion(id)
+
+internal fun peerPackages(id: String): List<String> {
+    val base = id.removeSuffix(".debug")
+    if (base !in viewers) return emptyList()
+    val suffix = id.removePrefix(base)
+    return viewers.filter { it != base }.map { it + suffix }
 }
 
-internal fun Context.peerUid(): Int? {
-    val other = peerPackage(packageName)
+/** Primary and the first Companion share paired setups. Both companions use Primary for audio focus. */
+internal fun peerPackage(id: String): String = peerPackages(id).first()
+
+internal fun Context.peerUid(other: String = peerPackage(packageName)): Int? {
+    if (other !in peerPackages(packageName)) return null
     return try {
         if (packageManager.checkSignatures(packageName, other) != PackageManager.SIGNATURE_MATCH) null
         else packageManager.getApplicationInfo(other, 0).uid
@@ -93,8 +105,11 @@ internal object PeerSession {
 
 class ViewerPeerService : Service() {
     private val server = Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.what == PROTOCOL && message.sendingUid == peerUid()) {
-            if (message.data.getString("action") == VIEWER_FOCUS && !isCompanion(packageName)) {
+        if (message.what == PROTOCOL) {
+            val sender = peerPackages(packageName).firstOrNull { message.sendingUid == peerUid(it) }
+                ?: return@Handler true
+            val action = message.data.getString("action").orEmpty()
+            if (action == VIEWER_FOCUS && !isCompanion(packageName)) {
                 ViewerFocusBroker.receive(message)
                 return@Handler true
             }
@@ -109,7 +124,18 @@ class ViewerPeerService : Service() {
             try {
                 val raw = message.data.getString("json") ?: "{}"
                 require(raw.length <= 64_000)
-                dispatch(message.data.getString("action").orEmpty(), JSONObject(raw), respond)
+                if (action == CLOSE_FOR_WORKSPACE) {
+                    WorkspaceHandoff.closeViewers(sender, JSONObject(raw).getLong("requestedAt"), ::removeViewerTasks) { released ->
+                        respond(if (released) JSONObject().put("released", true) else null)
+                    }
+                    return@Handler true
+                }
+                // The two-viewer setup format identifies its second record as the original Companion.
+                if (action != "status" && (isSecondCompanion(packageName) || isSecondCompanion(sender))) {
+                    respond(null)
+                    return@Handler true
+                }
+                dispatch(action, JSONObject(raw), respond)
             } catch (_: RuntimeException) { respond(null) }
               catch (_: org.json.JSONException) { respond(null) }
         }
@@ -117,6 +143,18 @@ class ViewerPeerService : Service() {
     })
 
     override fun onBind(intent: Intent): IBinder = server.binder
+
+    private fun removeViewerTasks() {
+        // A process reclaimed by Android can still have a resumable viewer task in Home Space.
+        val manager = getSystemService(ActivityManager::class.java)
+        for (task in manager.appTasks) {
+            try {
+                if (task.taskInfo.baseIntent.component?.packageName == packageName) task.finishAndRemoveTask()
+            } catch (_: IllegalArgumentException) {
+                // The activity may already have removed its task after draining its inputs.
+            }
+        }
+    }
 
     private fun dispatch(action: String, data: JSONObject, reply: (JSONObject?) -> Unit) {
         val host = PeerSession.host

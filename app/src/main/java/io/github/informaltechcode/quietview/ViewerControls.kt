@@ -17,23 +17,38 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.core.content.edit
 
-internal class ViewerControls(private val context: Context, preview: View, private val dialogs: ViewerDialogs) {
+internal class ViewerControls(private val context: Context, private var preview: View, private val dialogs: ViewerDialogs) {
     private val style = ViewerStyle(context)
     private fun dp(value: Int) = style.dp(value)
     private val gutter = dp(18)
     val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
 
+    private val hints = context.getSharedPreferences("viewer_hints", Context.MODE_PRIVATE)
+    private val previewHint = style.label(context.getString(R.string.preview_controls_hint), 14f, style.ink, true).apply {
+        background = style.shape(style.panel, 12, style.outline)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        gravity = Gravity.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // The preview already announces this action.
+        visibility = View.GONE
+    }
     private val idle = ScrollView(context)
     private val idleTitle = style.label("", 25f, style.ink, true)
     private val idleMessage = style.label("", 15f, style.muted)
-    private val reveal = style.action("Controls", true).apply { icon(R.drawable.qv_controls) }
+    private var idleTarget: Button? = null
+    private val idleAction = style.action("", true).apply {
+        visibility = View.GONE
+        setOnClickListener { idleTarget?.takeIf { it.isEnabled }?.performClick() }
+    }
+    private val reveal = style.action("Controls").apply { icon(R.drawable.qv_controls) }
     private val controls = style.column()
     private val topWorkspace = group().apply { visibility = View.GONE }
     private val workspaceActions = group()
@@ -56,18 +71,33 @@ internal class ViewerControls(private val context: Context, preview: View, priva
     val workspace = menuAction("Open external workspace", R.drawable.qv_workspace)
     val settings = menuAction(context.getString(R.string.settings), R.drawable.qv_settings)
     val setups = menuAction("Setups", R.drawable.qv_settings)
-    val peer = menuAction("Open Companion", R.drawable.qv_workspace)
+    val viewerLaunchers = style.column()
     val enlarge = menuAction("Enlarge", R.drawable.qv_display, opensPanel = false)
     val status = style.label("", 14f, style.muted)
 
     init {
-        root.addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        preview.isFocusable = true
-        preview.contentDescription = "Video preview. Tap to open controls."
-        preview.setOnClickListener { showMenu() }
+        attachPreview()
+        root.addView(previewHint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(gutter, 0, gutter, gutter)
+        })
         reveal.setOnClickListener { showMenu() }
         buildIdleScreen()
         buildControls()
+    }
+
+    private fun attachPreview() {
+        preview.contentDescription = "Video preview. Tap to open controls."
+        preview.setOnClickListener { showMenu() }
+        root.addView(preview, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    fun replacePreview(next: View) {
+        val hadFocus = preview.hasFocus()
+        next.visibility = preview.visibility
+        root.removeView(preview)
+        preview = next
+        attachPreview()
+        if (hadFocus) preview.requestFocus()
     }
 
     private fun buildIdleScreen() {
@@ -78,10 +108,11 @@ internal class ViewerControls(private val context: Context, preview: View, priva
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        hero.addView(ImageView(context).apply {
+        val illustration = ImageView(context).apply {
             setImageResource(R.drawable.qv_idle)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(232), dp(112)))
+        }
+        hero.addView(illustration, LinearLayout.LayoutParams(dp(232), dp(112)))
         val brand = style.section(context.getString(R.string.app_name)).apply {
             setAllCaps(true)
             setTextColor(style.accent)
@@ -93,11 +124,14 @@ internal class ViewerControls(private val context: Context, preview: View, priva
             isAccessibilityHeading = true
         }, spaced(MATCH_PARENT, 4))
         hero.addView(idleMessage.apply { gravity = Gravity.CENTER }, spaced(MATCH_PARENT, 5))
-        hero.addView(reveal, spaced(WRAP_CONTENT, 18))
+        hero.addView(idleAction, spaced(WRAP_CONTENT, 16))
+        hero.addView(reveal, spaced(WRAP_CONTENT, 8))
         idle.apply {
             setBackgroundColor(style.background)
             isFillViewport = true
-            isVerticalScrollBarEnabled = false
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                illustration.visibility = if (bottom - top >= dp(360)) View.VISIBLE else View.GONE
+            }
             addView(hero, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         root.addView(idle, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -138,7 +172,7 @@ internal class ViewerControls(private val context: Context, preview: View, priva
             addView(audio)
             addView(tile)
             addView(workspace)
-            addView(peer)
+            addView(viewerLaunchers)
             addView(setups)
         }, spaced(MATCH_PARENT, 7))
         controls.addView(group().apply { addView(settings) }, spaced(MATCH_PARENT, 12))
@@ -146,6 +180,12 @@ internal class ViewerControls(private val context: Context, preview: View, priva
 
     private fun menuAction(text: String, icon: Int, opensPanel: Boolean = true) =
         style.flatAction(text, icon, if (opensPanel) R.drawable.qv_next else 0)
+
+    fun addViewerLauncher(label: String, launch: () -> Unit) {
+        viewerLaunchers.addView(menuAction(label, R.drawable.qv_workspace).apply {
+            setOnClickListener { closeMenu(); launch() }
+        })
+    }
 
     private fun group() = style.column().apply {
         background = style.shape(style.surface, 12)
@@ -163,7 +203,7 @@ internal class ViewerControls(private val context: Context, preview: View, priva
             val hadFocus = workspace.hasFocus()
             (workspace.parent as ViewGroup).removeView(workspace)
             topWorkspace.visibility = if (workspaceFirst) View.VISIBLE else View.GONE
-            destination.addView(workspace, if (workspaceFirst) 0 else workspaceActions.indexOfChild(peer))
+            destination.addView(workspace, if (workspaceFirst) 0 else workspaceActions.indexOfChild(viewerLaunchers))
             if (hadFocus) workspace.requestFocus()
         }
     }
@@ -209,11 +249,33 @@ internal class ViewerControls(private val context: Context, preview: View, priva
         (controls.parent as? ViewGroup)?.removeView(controls)
     }
 
-    fun showIdle(show: Boolean, title: String, message: String) {
+    fun updateLivePreview(live: Boolean) {
+        preview.isFocusable = live
+        preview.importantForAccessibility = if (live) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        if (!live || !root.hasWindowFocus()) {
+            previewHint.visibility = View.GONE
+        } else if (!hints.getBoolean("seen_preview_controls", false)) {
+            hints.edit { putBoolean("seen_preview_controls", true) }
+            previewHint.visibility = View.VISIBLE
+            val accessibility = context.getSystemService(AccessibilityManager::class.java)
+            val duration = accessibility?.getRecommendedTimeoutMillis(5_000, AccessibilityManager.FLAG_CONTENT_TEXT) ?: 5_000
+            previewHint.postDelayed({ previewHint.visibility = View.GONE }, duration.toLong())
+        }
+    }
+
+    fun showIdle(show: Boolean, title: String, message: String, action: Button?) {
         idle.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             if (idleTitle.text != title) idleTitle.text = title
             if (idleMessage.text != message) idleMessage.text = message
+            if (idleTarget !== action) {
+                idleTarget = action
+                idleAction.visibility = if (action == null) View.GONE else View.VISIBLE
+                if (action != null) {
+                    idleAction.text = action.text
+                    idleAction.icon(if (action === add) R.drawable.qv_plus else R.drawable.qv_input)
+                }
+            }
         }
     }
 
