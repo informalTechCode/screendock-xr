@@ -39,6 +39,11 @@ Use a USB Video Class (UVC) capture card with an HDMI input and a USB data conne
 4. Wait for the first complete frame. The viewer uses **Automatic · balanced** for a new input and prefers 1920 × 1080 at 30 fps when available. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. Automatic can use other advertised rates. [Video mode selection](capture-compatibility.md)
 5. Choose **Done** to close the menu. Tap anywhere in the live preview to get back to Controls. The Android Menu key also opens it on devices that expose one.
 
+<a href="screenshots/connect-input.png"><img src="screenshots/connect-input.png" alt="Display 1 waiting for a capture card, with Select input above Controls." width="320"></a>
+<a href="screenshots/capture-picker.png"><img src="screenshots/capture-picker.png" alt="Capture for Display 1 lists HDMI Capture as available and USB Video as in use by Display 2." width="380"></a>
+
+*Android 14 emulator with simulated USB host support and two example cards. Choose **HDMI Capture** for Display 1. **USB Video** is already in use by Display 2.*
+
 The **Capture input** section in Controls shows **Receiving video** when a live feed is ready. With Developer tools enabled, it shows the active format, dimensions, nominal frame rate and USB speed. Choose **Stop** to close a source while keeping the display slot. To remove the slot, open **Display settings**, choose **Remove** followed by the display’s name, then confirm **Remove display**.
 
 When the device locks or Android backgrounds the viewer, capture pauses. Unlock and return to the viewer with the cards still connected. Each display reopens its previous card and uses the same video mode when available. In Full Space, the panels return at their saved positions and sizes relative to the workspace. On a phone, the external workspace reopens when Android makes the same secure display available. If you stopped an input, reconnected its card, or lost USB access, use **Select input** to start it again.
@@ -57,6 +62,8 @@ If a dongle struggles with a video mode, review the suggested format and frame r
 
 Open **Controls → Settings**, turn on **Developer tools**, then enable **Allow screen recording**. Return to the picture and start Android’s screen recorder. For a multi-window demo, enable the switch in each viewer you want to include. The recorder captures the display it is recording. A phone showing the workspace trackpad records that trackpad.
 
+<a href="screenshots/recording-settings.png"><img src="screenshots/recording-settings.png" alt="Android emulator Settings panel with Developer tools enabled and Allow screen recording switched on under Screen capture." width="396"></a>
+
 This setting also lets screenshots and screen sharing include the viewer. Capture-card audio stays protected from internal audio recording. The setting stays on in that viewer until you turn off **Allow screen recording** or **Developer tools**. Both switches start off. [Screen capture and privacy](../PRIVACY.md)
 
 ## Choose and troubleshoot audio
@@ -66,6 +73,8 @@ Display 1 is the default. After your selected card supplies a complete video fra
 ## Add feeds and Home Space windows
 
 Choose another display tab or **Add display**, then repeat **Select input** with a different card. Choose **Tile feeds** to display live inputs together. **Single feed** returns to the selected display. For independently positioned floating panels on Aura, enter Full Space instead. A display slot represents one USB source, so a splitter carrying the same source image does not create independent desktops.
+
+<a href="screenshots/controls.png"><img src="screenshots/controls.png" alt="Phone emulator Controls panel with Display 1 selected, Display 2 and Add display at the top, and Tile feeds under Workspace." width="396"></a>
 
 On the Aura puck, stay in **Home Space**. Open ScreenDock XR and choose **Controls → Open Companion**. From either window, choose **Controls → Open Companion 2**. You can also open each viewer from the app launcher. In each window, use **Controls → Select input** to assign a different card, grant access, and place the window with the system handle. Keep all three windows visible for concurrent capture. The picker names the viewer using a busy card. [Window behavior](window-behavior.md#android-xr-home-space-and-full-space)
 
