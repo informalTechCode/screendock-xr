@@ -16,4 +16,4 @@ The Apache License 2.0 text is in `LICENSES/Apache-2.0.txt`. The released Maven 
 
 The Android system, SDK build tools, device graphics stacks, Android XR extension services, drivers, and firmware have their own license terms. ScreenDock XR uses installed platform APIs for graphics, device I/O, decoding, sound output, and native XR services.
 
-The Aura input-mode and Rokid brightness controls use protocol facts documented by the one-xr project, Alex Badics and the pinned DroidDeck capability research. ScreenDock XR implements these controls in its own MIT source. The provenance record identifies the original publications, revisions and licenses. [Glasses display protocol sources](docs/reference-provenance.md#glasses-display-controls)
+The Aura input-mode and Rokid brightness and stereo readback controls use protocol facts documented by the one-xr project, Alex Badics and the pinned DroidDeck capability research. ScreenDock XR implements these controls in its own MIT source. The provenance record identifies the original publications, revisions and licenses. [Glasses display protocol sources](docs/reference-provenance.md#glasses-display-controls)

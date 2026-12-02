@@ -67,6 +67,21 @@ class TrackingTest {
         assertEquals(GlassesDisplayMode.MONO, GlassesDisplayMode.MONO.forSurface(3840, 1080))
     }
 
+    @Test fun rokidStereoRequiresTheRasterReportedByTheSelectedModel() {
+        for (code in listOf(4, 5)) {
+            val max = RokidDisplayMode.fromReport(code, max = true)
+            assertEquals(GlassesDisplayMode.SIDE_BY_SIDE, max.layout.forSurface(3840, 1200, max.stereoHeight))
+            assertNull(max.layout.forSurface(3840, 1080, max.stereoHeight))
+            val air = RokidDisplayMode.fromReport(code, max = false)
+            assertNull(air.layout.forSurface(3840, 1200, air.stereoHeight))
+        }
+        val fullHd = RokidDisplayMode.fromReport(1, max = false)
+        assertEquals(GlassesDisplayMode.SIDE_BY_SIDE, fullHd.layout.forSurface(3840, 1080, fullHd.stereoHeight))
+        assertNull(fullHd.layout.forSurface(3840, 1200, fullHd.stereoHeight))
+        assertEquals(RokidDisplayMode.UNKNOWN, RokidDisplayMode.fromReport(2, max = true))
+        assertNull(GlassesDisplayMode.UNKNOWN.forSurface(3840, 1200))
+    }
+
     @Test fun vitureReportMappingAndInvalidPackets() {
         val payload = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
         payload.putInt(12).putInt(-2)

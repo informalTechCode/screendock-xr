@@ -157,15 +157,10 @@ internal class GlassesUsb(
         return true
     }
 
-    fun rokidDisplayMode(): GlassesDisplayMode {
+    fun rokidDisplayMode(max: Boolean): RokidDisplayMode {
         val data = ByteArray(HID_REPORT_BYTES)
-        if (connection.controlTransfer(0xC0, 0x81, 0, 1, data, data.size, 150) < 2) return GlassesDisplayMode.UNKNOWN
-        return when (data[1].toInt() and 255) {
-            0, 3 -> GlassesDisplayMode.MONO
-            1, 4 -> GlassesDisplayMode.SIDE_BY_SIDE
-            // Half-SBS is a different raster format and has no confirmed projection here.
-            else -> GlassesDisplayMode.UNKNOWN
-        }
+        if (connection.controlTransfer(0xC0, 0x81, 0, 1, data, data.size, 150) < 2) return RokidDisplayMode.UNKNOWN
+        return RokidDisplayMode.fromReport(data[1].toInt() and 255, max)
     }
 
     fun rokidBrightness(scale: RokidBrightnessScale) = RokidBrightnessRegister(scale) { type, request, value, index, data ->

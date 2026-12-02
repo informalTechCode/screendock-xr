@@ -2,6 +2,7 @@
   "$comment": "Canonical Maven artifacts and exact-version source archives reviewed for the resolved Android release classpath. AndroidX source-release identity is the corresponding official source archive digest.",
   "schema_version": 1,
   "droiddeck_reference_commit": "22642605ec907c55d7427b23d212d144e2981129",
+  "glasses_tracking_protocol_evidence": "docs/reference-provenance.md#tracking-comparison-at-the-pinned-droiddeck-revision",
   "glasses_display_protocol_evidence": "docs/reference-provenance.md#glasses-display-controls",
   "jvm": [
     {
