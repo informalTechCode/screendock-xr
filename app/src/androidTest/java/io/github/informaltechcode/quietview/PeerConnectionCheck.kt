@@ -25,6 +25,7 @@ import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.peer.PROTOCOL
 import io.github.informaltechcode.quietview.peer.PeerLink
 import io.github.informaltechcode.quietview.peer.PeerSession
+import io.github.informaltechcode.quietview.peer.ViewerRole
 import io.github.informaltechcode.quietview.peer.ViewerPeerService
 import io.github.informaltechcode.quietview.peer.WorkspaceHandoff
 import io.github.informaltechcode.quietview.peer.peerUid
@@ -47,9 +48,10 @@ private const val PRIMARY = "io.github.informaltechcode.quietview"
 internal fun ViewerInstrumentation.checkPeerConnection(case: String) {
     if (case == "shared-audio" || case == "shared-audio-mute") return checkPairedAudioFocus(case == "shared-audio-mute")
     if (case == "suite") return checkViewerSuite()
+    if (case == "setup-host") return runSetupHost()
     val context = targetContext
     check(context.packageName == "$PRIMARY.companion.debug" ||
-        case == "cross-build" && context.packageName == "$PRIMARY.companion2.debug")
+        case in setOf("restore", "restore-all", "cross-build") && context.packageName == "$PRIMARY.companion2.debug")
     val activity = startActivitySync(Intent(context, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val connected = CountDownLatch(1)
     lateinit var link: PeerLink
@@ -79,6 +81,7 @@ internal fun ViewerInstrumentation.checkPeerConnection(case: String) {
         check(request("status") != null)
         when (case) {
             "restore" -> checkRestoredViewers(activity as ViewerActivity, ::request)
+            "restore-all" -> checkRestoredViewers(activity as ViewerActivity, ::request, allViewers = true)
             "cross-build" -> {
                 // The driver independently verifies the release package/service is installed first.
                 check(context.checkSelfPermission("$PRIMARY.PEER_ACCESS") == PackageManager.PERMISSION_DENIED)
@@ -171,13 +174,7 @@ private fun ViewerInstrumentation.checkViewerSuite() {
             }
             check(mainCall { PeerSession.host?.status()?.optBoolean("home") == true }) { "Initiating viewer left Home Space" }
         }
-        for ((sibling, link) in links) {
-            if (context.packageName == "$PRIMARY.companion2.debug" || sibling == "$PRIMARY.companion2.debug") {
-                check(peerRequest(link, "list") == null && peerRequest(link, "snapshot") == null) {
-                    "Companion 2 accessed a paired setup operation"
-                }
-            }
-        }
+        checkSharedLibrary(links)
         ownPackageCannotActAsPeer(context)
         if (context.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
             checkWorkspaceTakeover(activity, links.values)
@@ -185,6 +182,34 @@ private fun ViewerInstrumentation.checkViewerSuite() {
     } finally {
         mainCall { activity.finish() }
     }
+}
+
+private fun ViewerInstrumentation.checkSharedLibrary(links: Map<String, PeerLink>) {
+    val role = ViewerRole.of(targetContext.packageName)
+    for (link in links.values.filter { ViewerRole.of(it.sibling) != ViewerRole.PRIMARY }) {
+        check(peerRequest(link, "list") == null) { "A companion exposed its local library" }
+    }
+    val primary = links["$PRIMARY.debug"] ?: return
+    val first = ViewerSetup(listOf(SavedInput(Plane(0, label = "Laptop"), null, null)), 0, false)
+    val second = ViewerSetup(listOf(SavedInput(Plane(1, label = "Console"), null, null)), null, false)
+    val third = ViewerSetup(listOf(SavedInput(Plane(2, label = "Phone"), null, null)), 2, true)
+    val group = NamedSetup(UUID.randomUUID().toString(), "Instrumentation group", first, second, third)
+    val excluded = if (role == ViewerRole.COMPANION) group.copy(companion = null) else group.copy(companion2 = null)
+    val id = JSONObject().put("id", group.id)
+    try {
+        check(peerRequest(primary, "save", excluded.encode()) == null)
+        check(peerRequest(primary, "save", group.encode()) != null)
+        check(NamedSetup.decode(checkNotNull(peerRequest(primary, "read", id))) == group)
+        val legacyRows = checkNotNull(peerRequest(primary, "list")).getJSONArray("rows")
+        check((0 until legacyRows.length()).none { legacyRows.getJSONObject(it).getString("id") == group.id })
+        val rows = checkNotNull(peerRequest(primary, "list", JSONObject().put("includeCompanion2", true))).getJSONArray("rows")
+        val row = (0 until rows.length()).map(rows::getJSONObject).single { it.getString("id") == group.id }
+        check(row.getJSONArray("viewers").length() == 3)
+        check(SetupLibrary(targetContext).list().none { it.id == group.id })
+    } finally {
+        peerRequest(primary, "delete", id)
+    }
+    check(peerRequest(primary, "read", id) == null)
 }
 
 private fun ViewerInstrumentation.confirmationWindow() = WindowInspector.getGlobalWindowViews().lastOrNull { window ->
@@ -282,7 +307,7 @@ private fun ViewerInstrumentation.checkWorkspaceReleaseOrder(activity: Activity,
     }
 }
 
-private fun ViewerInstrumentation.peerRequest(link: PeerLink, action: String, data: JSONObject = JSONObject()): JSONObject? {
+internal fun ViewerInstrumentation.peerRequest(link: PeerLink, action: String, data: JSONObject = JSONObject()): JSONObject? {
     val response = CompletableFuture<JSONObject?>()
     mainCall { link.request(action, data) { response.complete(it) } }
     return response.get(10, TimeUnit.SECONDS)

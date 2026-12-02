@@ -31,12 +31,7 @@ internal class PeerLink(
     private val requests = mutableMapOf<Int, (JSONObject?) -> Unit>()
     private var waitingForConnection: ((Boolean) -> Unit)? = null
     private val connectionTimeout = Runnable { finishConnectionWait(false) }
-    val name: String
-        get() = activity.getString(when {
-            isSecondCompanion(sibling) -> R.string.companion2_app_name
-            isCompanion(sibling) -> R.string.companion_app_name
-            else -> R.string.primary_app_name
-        })
+    val name: String get() = activity.getString(ViewerRole.of(sibling).appName)
     val openLabel: String
         get() = when {
             isSecondCompanion(sibling) -> activity.getString(R.string.open_companion2)

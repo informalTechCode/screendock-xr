@@ -6,9 +6,24 @@ Each viewer process has a 224 MiB capture budget shared across its inputs. Reser
 
 The renderer uploads a texture on frame change. YUY2 uses a packed texture and a shader for color conversion. MJPEG uses Android’s JPEG decoder into reusable Bitmap storage, then a direct GL upload. One mesh and shader program serve each GLES destination. The ordinary glasses workspace shares one render engine and one per-source texture across eyes. The Android XR compositor produces the final spatial view, using one app-owned surface per live panel.
 
-Conservative frustum culling skips updates for offscreen panels. Capture continues to drain endpoints. Automatic mode selects each card’s highest supported 30 fps resolution. When a card has no 30 fps mode, input count and thermal status help select a fallback at open time. Manual selection preserves the requested mode during operation. Rendering and frame leases impose bounded in-flight work without a five-source barrier.
+Conservative frustum culling skips updates for offscreen panels. Capture continues to drain endpoints. Automatic mode prefers YUY2 and selects the highest 30 fps resolution within that format when available. If that format has no 30 fps mode, input count and thermal status help select another advertised mode at open time. Manual selection preserves the requested mode during operation. Rendering and frame leases impose bounded in-flight work without a five-source barrier.
 
-For the active display’s frame counters and buffer reservation, open **Controls → Settings**, turn on **Developer tools** and choose **Capture statistics**. The budget is reserved per negotiated source. For example, the tested 1080p30 MJPEG card reserved 44,642 KiB of capture buffer capacity. PSS is a separate, device-level metric that includes proportional shared resources and can change as pages become resident. Neither budget value is a measurement of source-to-eye latency.
+For the active display’s frame counters and buffer reservation, open **Controls → Application settings**, turn on **Developer tools** and choose **Capture statistics**. The budget is reserved per negotiated source. For example, the tested 1080p30 MJPEG card reserved 44,642 KiB of capture buffer capacity. PSS is a separate, device-level metric that includes proportional shared resources and can change as pages become resident. Neither budget value is a measurement of source-to-eye latency.
+
+## YUY2 and MJPEG on the Aura puck, December 2, 2026
+
+The physical Aura puck (Android API 34, firmware UXP4.261012.001.O5) exposed no MJPEG decoder in Android’s list of 68 decoder entries, including aliases. ScreenDock XR decodes MJPEG into a bitmap on this device. YUY2 skips JPEG decoding and uses the GPU for color conversion.
+
+The Primary debug viewer captured the same Elgato Cam Link 4K over USB SuperSpeed at 1920 × 1080 and 30 fps. Each run lasted about 35 seconds. CPU time covers all threads in the viewer process.
+
+| Run | Format | Complete frames | Frames ready for display | Process CPU time |
+| --- | --- | ---: | ---: | ---: |
+| 1 | YUY2 | 1,053 | 1,053 | 19.33 s |
+| 2 | MJPEG | 1,053 | 1,052 | 30.92 s |
+| 3 | MJPEG | 1,054 | 1,054 | 26.86 s |
+| 4 | YUY2 | 1,054 | 1,054 | 21.27 s |
+
+Both formats delivered about 30 fps with zero reported transport errors, decode failures or stale drops. Across the two runs of each format, the viewer used 40.60 seconds of CPU time with YUY2 and 57.78 seconds with MJPEG. YUY2 reduced process CPU time by about 30% at the same resolution and frame rate. An earlier attempt stopped before capture when Android reported critical throttling (status 4). Android reported severe throttling (status 3) throughout all four completed runs. A longer comparison from matched starting temperatures is still needed to measure steady-state temperature. A separate UltraSemi USB3 Video run at 1080p30 YUY2 delivered 435 frames in 15 seconds with zero reported transport errors.
 
 ## Observed load on one Aura card
 

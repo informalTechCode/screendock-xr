@@ -141,7 +141,7 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
             check(abs(actual - expected) < .035f) { "Display ${index + 1} expected ${expected}m Quick Settings, got ${actual}m" }
             val metrics = menu.resources.displayMetrics
             val minText = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f, metrics)
-            for (label in listOf("Brightness", "Aspect ratio", "Rotate picture", "Resolution")) {
+            for (label in listOf("Brightness", "Aspect ratio", "Rotate picture", "Capture format & resolution")) {
                 val button = checkNotNull(find(menu, label))
                 check(button.textSize >= minText - 1f && button.height >= 68f * metrics.density - 1f) {
                     "$label was ${button.textSize}px type in a ${button.height}px row"
@@ -194,13 +194,13 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
             tap(1, x = .27f, y = .38f)
             check(current() == null) { "Single tap opened settings before a double tap could finish" }
         }
-        await { hasTitle("Display 2") && current()?.let { find(it, "Picture framing") } != null }
+        await { hasTitle("Display settings") && current()?.let { find(it, "Picture framing") } != null }
         runOnMainSync {
             check(field(activity, "selected") == 1)
             checkAnchor(1, .27f, .38f)
             check(abs(controller.getScale(Space.ACTIVITY) - parkedScale) < .005f)
         }
-        click("Cancel")
+        click("Done")
         awaitRestored()
 
         doubleTap(0)
@@ -247,19 +247,22 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
         runOnMainSync { check(store[1].framing == PictureFraming.TALL_PHONE && store[0].framing == first.framing) }
         awaitRestored()
         val portraitMenu = quick(1, .31f, .78f)
-        click("Resolution")
-        val resolution = "1280 × 720 · 30 / 60 fps"
-        await { hasTitle("Video mode") && current()?.let { find(it, resolution) } != null }
+        click("Capture format & resolution")
+        await { hasTitle("Capture format & resolution") && current()?.let { find(it, "MJPEG") } != null }
         checkSubmenuWidth(portraitMenu)
         runOnMainSync {
             val menu = checkNotNull(current())
             check(views(menu).filterIsInstance<android.widget.RadioButton>().count() == 2)
+            check(find(menu, "Automatic") != null && find(menu, "YUY2") == null)
         }
+        click("MJPEG")
+        val resolution = "1280 × 720 · 16:9"
+        await { hasTitle("MJPEG resolution") && current()?.let { find(it, resolution) } != null }
         click(resolution)
-        await { hasTitle("1280 × 720") && current()?.let { find(it, "60 fps") } != null }
+        await { hasTitle("MJPEG · $resolution") && current()?.let { find(it, "59.94 fps") } != null }
         checkSubmenuWidth(portraitMenu)
         runOnMainSync { checkAnchor(1, .31f, .78f) }
-        click("60 fps")
+        click("59.94 fps")
         awaitRestored()
         quick(1, .5f, .5f, accessibility = true)
         // Replace an open menu on another feed. Its pending dismissal must preserve the new anchor.
@@ -283,14 +286,14 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
         quick(0, .5f, .5f, accessibility = true)
         quick(1, .5f, .5f, accessibility = true)
         runOnMainSync { check(view(0).performClick()) }
-        await { hasTitle("Display 1") }
+        await { hasTitle("Display settings") }
         runOnMainSync {
             checkAnchor(0, .5f, .5f)
             check(abs(controller.getScale(Space.ACTIVITY) - parkedScale) < .005f) {
                 "Single-click display settings retained Quick Settings scale"
             }
         }
-        click("Cancel")
+        click("Done")
         awaitRestored()
     } finally {
         runOnMainSync {

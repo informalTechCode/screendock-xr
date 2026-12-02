@@ -4,7 +4,7 @@
 
 The Android workflow compiles all three viewer variants, runs JVM tests and Android lint, inspects the three unsigned APKs, and runs instrumentation for each variant on an API 34 x86-64 emulator. Each APK must pass the manifest, permission, backup, playback-capture, native alignment and expected-ABI checks before it reaches signing. Pull requests and direct tag pushes run unprivileged checks. The job outputs remain in the [Android workflow](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml).
 
-The final installation job installs, launches and reinstalls all three signed APKs on the same emulator. It checks that the packages have distinct UIDs and that each can bind to each of its two peers. After those checks pass, maintainers can download the `ScreenDock-XR-signed-<run>-<attempt>` artifact. End users get the individual APKs under **Releases → Assets** once a maintainer publishes the release. A private repository restricts both downloads to people with access.
+The final installation job installs, launches and reinstalls all three signed APKs on the same emulator. It checks that the packages have distinct UIDs and that each can bind to each of its two peers. After those checks pass, maintainers can download the `ScreenDock-XR-signed-<run>-<attempt>` artifact. End users get the individual APKs under **Releases → Assets** after the manual release workflow publishes them. A private repository restricts both downloads to people with access.
 
 ## Trusted signing and recovery
 
@@ -35,7 +35,8 @@ Install with `adb install -r <apk>` on a developer-connected device. CI uses 31 
 
 ## Publish a verified release
 
-1. Confirm the Android version and changelog on the reviewed commit. Tag that commit, for example `v0.3.0`. Either use the successful `main` signing run for that exact SHA or run `gh workflow run android.yml --ref main -f version_tag=v0.3.0`. Wait for the installation job to pass.
-2. Download its final signed artifact into an empty directory. Check `sourceCommit` in `build-provenance.json` against `git rev-parse "v0.3.0^{commit}"`. Confirm the APK version codes exceed those in the previous published release and verify the hashes and certificate as described above.
-3. In GitHub Releases, create a draft against the existing tag. Attach all three APKs, all three JSON reports, the source and compliance archive and `SHA256SUMS.txt` as individual files. Use the changelog for release notes and link to the installation guide for that tag.
-4. Publish the reviewed draft when the release is approved. For a public release, open the release page while signed out and verify the APK and checksum downloads.
+1. Merge the intended Android version and changelog into `main`. Wait for that commit's Android push run to pass, including signed installation.
+2. As a repository administrator, open **Actions → Publish signed release → Run workflow**. Select `main` and paste Markdown in **Paste the Markdown release notes**. From the command line, use `gh workflow run release.yml --ref main -F "release_notes=@release-notes.md"` to preserve notes from a file. The workflow appends the Buy Me a Coffee button and derives the release title and tag from the Android version.
+3. Watch the run. Both the original dispatch actor and any rerun actor must have administrator permission. The workflow rechecks the exact head of `main` and that commit's Android push run before tagging and publishing. It uses the signed artifact from that run and attempt, verifies the APKs against the pinned signing certificate, compares upload digests and publishes all eight assets together. The publish job uses GitHub's scoped workflow token. The signing keys stay in the existing `release-signing` environment and are used by the Android signing workflow.
+
+GitHub's Run workflow button is available to users with write access. The eligibility job rejects non-administrators before release jobs run. If an upload fails or `main` moves during upload, a draft or tag can remain. Review the failed run and remove an incomplete draft before retrying. A pre-existing tag can be reused when it still points to the exact verified commit. Keep any published release and its tag together.

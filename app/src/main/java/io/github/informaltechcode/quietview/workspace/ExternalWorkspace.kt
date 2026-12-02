@@ -14,7 +14,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.Display
 import android.view.WindowManager
-import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.render.CameraView
 import io.github.informaltechcode.quietview.render.FrameAccess
 import io.github.informaltechcode.quietview.render.RenderScene
@@ -194,10 +193,10 @@ class ExternalWorkspace(
         }
     }
 
-    fun update(planes: List<Plane>, spatial: Boolean, tracked: Boolean, brightness: Int = 100) {
+    fun update(scene: RenderScene, tracked: Boolean) {
         presentation?.let {
-            it.useHeadPose = tracked && spatial
-            it.scene.update(RenderScene(planes, spatial, brightness))
+            it.useHeadPose = tracked && scene.spatial
+            it.scene.update(scene)
         }
     }
 

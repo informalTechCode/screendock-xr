@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Exercise the three-viewer suite and its original paired setup workflow on a dedicated Android emulator."""
+"""Exercise the three-viewer suite and shared setup workflows on a dedicated Android emulator."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -96,20 +96,37 @@ def main():
     adb("install", "-r", "-t", primary_tests)
     adb("install", "-r", "-t", companion2)
     adb("install", "-r", "-t", companion2_tests)
+    adb("shell", "am", "force-stop", PRIMARY)
+    run_case("restore", COMPANION2)
     viewers = (PRIMARY, COMPANION, COMPANION2)
     for initiator in viewers:
         for viewer in viewers:
             adb("shell", "am", "force-stop", viewer)
         run_case("suite", initiator)
-    def wait_marker(marker, first):
+    def wait_marker(marker, first, package=PRIMARY):
         deadline = time.monotonic() + 25
-        while marker not in adb("shell", "run-as", PRIMARY, "ls", "cache").splitlines():
+        while marker not in adb("shell", "run-as", package, "ls", "cache").splitlines():
             if first.done():
                 first.result()
                 raise RuntimeError(f"Primary finished before signaling {marker}")
             if time.monotonic() > deadline:
                 raise RuntimeError(f"Timed out waiting for Primary to signal {marker}")
             time.sleep(.2)
+
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        hosts = (PRIMARY, COMPANION)
+        for package in hosts:
+            adb("shell", "run-as", package, "rm", "-f", "cache/setup-host-ready", "cache/setup-host-done")
+        running = {package: worker.submit(run_case, "setup-host", package) for package in hosts}
+        try:
+            for package, result in running.items():
+                wait_marker("setup-host-ready", result, package)
+            run_case("restore-all", COMPANION2)
+        finally:
+            for package in hosts:
+                adb("shell", "run-as", package, "touch", "cache/setup-host-done")
+        for result in running.values():
+            result.result()
 
     for case in ("shared-audio", "shared-audio-mute"):
         with ThreadPoolExecutor(max_workers=2) as worker:

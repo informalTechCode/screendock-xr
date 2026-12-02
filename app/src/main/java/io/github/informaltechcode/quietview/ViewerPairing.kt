@@ -143,39 +143,69 @@ internal class ViewerPairing(
 
     override fun availableForRestore() = home() && !preparing
     override fun snapshot() = saved().encode().put("playing", playingAudio() ?: -1)
-
-    private fun restore(local: JSONObject, other: JSONObject?) {
-        if (preparing) return
-        if (other == null) {
-            prepareRestore(local) { if (visible()) applyRestore(local) }
-            return
-        }
-        if (!home() || !peer.connected) return problem()
-        val before = JSONObject().put("setup", saved().encode())
+    override fun restorePoint() = JSONObject().put("setup", saved().encode())
             .put("keys", JSONObject().apply {
                 for (slot in inputs.slots) if (slot.status in heldStatuses) {
                     slot.device?.let { put(slot.index.toString(), it.connectionKey) }
                 }
             })
+
+    private fun restore(local: JSONObject, remote: Map<PeerLink, JSONObject>) {
+        if (preparing || PeerSession.pendingRestore) return
+        if (remote.isEmpty()) {
+            prepareRestore(local) { if (visible()) applyRestore(local) }
+            return
+        }
+        if (!home() || remote.keys.any { !it.connected }) return problem()
+        val transaction = JSONObject().put("transaction", local.getString("transaction"))
+        val commands = remote.mapValues { transaction }
+        val before = restorePoint()
         preparing = true
-        peer.request("stage", other) { result ->
-            if (!visible()) return@request
-            if (result == null) { preparing = false; problem(); return@request }
+        fun cancel() = remote.keys.forEach { it.request("cancel", transaction) {} }
+        fun interrupted() {
+            cancel()
+            if (visible()) { applyRestore(before); problem() }
+        }
+        fun commit() {
+            if (!visible() || !home()) return interrupted()
+            requestAll("commit", commands) { committed ->
+                if (!committed) interrupted()
+                else if (visible()) {
+                    applyRestore(local)
+                    val cold = remote.keys.filter { !it.status.optBoolean("visible") }
+                    if (home() && cold.map { it.launch() }.any { !it }) problem()
+                }
+            }
+        }
+        requestAll("stage", remote) staged@{ staged ->
+            if (!visible() || !staged || !home()) {
+                cancel()
+                preparing = false
+                if (visible()) problem()
+                return@staged
+            }
             prepareRestore(local) {
-                if (visible()) peer.request("commit", JSONObject().put("transaction", other.getString("transaction"))) { ack ->
-                    if (visible()) {
-                        preparing = false
-                        if (ack == null) { applyRestore(before); problem() } else {
-                            applyRestore(local)
-                            if (home() && !peer.status.optBoolean("visible") && !peer.launch()) problem()
-                        }
-                    }
+                if (!visible() || !home()) interrupted()
+                else if (remote.size == 1) commit()
+                // Let both peers release conflicting claims before either starts opening cards.
+                else requestAll("prepare", commands) { ready ->
+                    if (ready) commit() else interrupted()
                 }
             }
         }
     }
 
-    private fun problem() = dialogs.message("Paired restore interrupted", "Check both viewers in Home Space and load the setup again.")
+    private fun requestAll(action: String, packets: Map<PeerLink, JSONObject>, complete: (Boolean) -> Unit) {
+        var remaining = packets.size
+        var succeeded = true
+        for ((link, packet) in packets) link.request(action, packet) {
+            if (it == null) succeeded = false
+            if (--remaining == 0) complete(succeeded)
+        }
+    }
+
+    private fun problem() = dialogs.message("Shared restore interrupted",
+        "Check that the viewers in this setup can open in Home Space, then load it again.")
 
     override fun prepareRestore(data: JSONObject, ready: () -> Unit) {
         val setup = ViewerSetup.decode(data.getJSONObject("setup"))

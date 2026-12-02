@@ -47,7 +47,7 @@ internal fun ViewerInstrumentation.checkScreenRecording() {
         }
         waitForIdleSync()
     }
-    fun settings() { tap("Controls"); tap("Settings") }
+    fun settings() { tap("Controls"); tap("Application settings") }
     fun verify(expected: Boolean, developerEnabled: Boolean) = mainCall {
         check(prefs.getBoolean("allow_screen_recording", false) == expected) { "Unexpected saved recording choice" }
         checkCaptureProtection(activity, activity.window.attributes.flags)

@@ -12,7 +12,7 @@ Confirmed High Speed shows this notice once per connection episode. Starts close
 
 The card, cable, hub and host must all support the higher rate. A USB 2-only card keeps its own limit. Faster transport can increase bandwidth headroom while card processing and display latency remain device-specific.
 
-To see the negotiated speed for a live input, turn on **Developer tools** in **Controls → Settings**, then open **Check input**.
+To see the negotiated speed for a live input, turn on **Developer tools** in **Controls → Application settings**, then open **Check input**.
 
 | USB speed | Interpretation |
 | --- | --- |
@@ -22,7 +22,7 @@ To see the negotiated speed for a live input, turn on **Developer tools** in **C
 
 ## Connect multiple cards
 
-Prove one known mode with a direct USB data connection first. If adding a hub, use a compatible powered hub when the host cannot supply enough power. Connect cards one at a time and assign each to its own display. To compare links as you add cards, select each display, open **Controls → Settings**, turn on **Developer tools** and choose **Check input**. Multiple ports on a hub usually share the upstream link. If adding a card brings retries or stalls, try a lower advertised mode or confirm the hub, cable and host speed with one card first.
+Prove one known mode with a direct USB data connection first. If adding a hub, use a compatible powered hub when the host cannot supply enough power. Connect cards one at a time and assign each to its own display. To compare links as you add cards, select each display, open **Controls → Application settings**, turn on **Developer tools** and choose **Check input**. Multiple ports on a hub usually share the upstream link. If adding a card brings retries or stalls, try a lower advertised mode or confirm the hub, cable and host speed with one card first.
 
 USB-C describes the connector. The device, cable and hub determine which lanes and speeds are available. On phones with external glasses the dock also needs to pass the video output and USB data concurrently. See the [hardware test matrix](hardware-test-matrix.md) for ways to compare USB 2, USB 3 and multi-card setups.
 

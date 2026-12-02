@@ -260,13 +260,15 @@ internal object UvcDescriptors {
         severeThermalPressure: Boolean = false,
         preferText: Boolean = false,
     ): VideoMode? {
-        val highestAtThirty = captureResolutions(modes, current = null).firstNotNullOfOrNull { resolution ->
-            resolution.rates.firstOrNull { it.fps == 30 }?.mode
-        }
+        val candidates = modes.filter { it.format == VideoFormat.YUY2 }.ifEmpty { modes }
+        val highestAtThirty = candidates.filter { nominalCaptureRate(it.interval100ns) == 30 }
+            .minWithOrNull(compareByDescending<VideoMode> { it.width.toLong() * it.height }
+                .thenByDescending { it.width }.thenBy { abs(it.frameRate - 30) }
+                .thenBy { it.interfaceNumber }.thenBy { it.formatIndex }.thenBy { it.frameIndex })
         if (highestAtThirty != null) return highestAtThirty
 
         if (preferText && !severeThermalPressure) {
-            val textMode = modes.asSequence()
+            val textMode = candidates.asSequence()
                 .filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
                 .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
             if (textMode != null) return textMode
@@ -274,13 +276,28 @@ internal object UvcDescriptors {
         val reduced = severeThermalPressure || simultaneousInputs >= 3
         val maxWidth = if (reduced) 1280 else 1920
         val maxHeight = if (reduced) 720 else 1080
-        return modes.minWithOrNull(compareBy<VideoMode>(
+        return candidates.minWithOrNull(compareBy<VideoMode>(
             { it.width > maxWidth || it.height > maxHeight },
             { it.frameRate > 30.1 },
-            { it.format != VideoFormat.MJPEG },
             { abs(maxWidth.toLong() * maxHeight - it.width.toLong() * it.height) },
             { abs(30.0 - it.frameRate) },
         ))
+    }
+
+    internal fun automaticBandwidthFallback(
+        attempted: VideoMode,
+        modes: List<VideoMode>,
+        error: Int,
+        automatic: Boolean,
+    ): VideoMode? {
+        if (!automatic || error != USB_BANDWIDTH_ERROR ||
+            maxOf(attempted.width, attempted.height) < 3840 || minOf(attempted.width, attempted.height) < 2160
+        ) return null
+        val portrait = attempted.height > attempted.width
+        val width = if (portrait) 1080 else 1920
+        val height = if (portrait) 1920 else 1080
+        val hd = modes.filter { it.width == width && it.height == height }
+        return balanced(hd.filter { it.format == attempted.format }.ifEmpty { hd }, simultaneousInputs = 1)
     }
 
     private data class Control(val interfaceId: Int, val version: Int, val clockHz: Long, val streamCount: Int)

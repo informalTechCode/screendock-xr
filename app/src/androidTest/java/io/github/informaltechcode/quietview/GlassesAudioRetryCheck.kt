@@ -65,7 +65,7 @@ internal fun ViewerInstrumentation.checkGlassesAudioReplacement() {
     val sink = currentMediaOutput()
     val manager = checkNotNull(targetContext.getSystemService(AudioManager::class.java))
     for (speaker in manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) {
-        check(glassesAudioTarget(arrayOf(speaker), emptyList(), speaker) == null) {
+        check(glassesAudioTarget(arrayOf(speaker)) == null) {
             "The built-in speaker was offered with no connected glasses"
         }
     }
@@ -130,7 +130,7 @@ internal fun ViewerInstrumentation.checkPhysicalAuraAudioOutput() {
     val route = currentMediaOutput()
     val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
     val devices = usb.deviceList.values
-    val target = checkNotNull(glassesAudioTarget(outputs, devices, route)) {
+    val target = checkNotNull(glassesAudioTarget(outputs)) {
         val publicOutputs = outputs.joinToString { "${it.productName} type=${it.type} id=${it.id}" }
         "No eligible Aura route. Current=${route.productName} type=${route.type} id=${route.id}; " +
             "outputs=[$publicOutputs]; USB=[${devices.joinToString(transform = ::usbAudioSummary)}]"

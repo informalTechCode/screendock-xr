@@ -53,7 +53,7 @@ Aura phone tracking uses the XREAL USB‑Ethernet protocol. The pinned DroidDeck
 
 ## Aura playback routing
 
-The Android 14 Aura puck audio observation on December 1, 2026 used build `UXP4.261012.001.O5`. With Aura, Cam Link 4K and USB3 Video attached, Android’s audio policy named the active USB port XREAL AURA. A physical app test saw the same port ID as a built-in speaker named Android XR Puck. The app-visible USB inventory contained the two capture cards, each with an audio input. The viewer uses the currently playing route on this firmware and resolves its ID afresh for each retry. [Android playback routing API](https://developer.android.com/reference/android/media/AudioRouting) · [Audio device types and IDs](https://developer.android.com/reference/android/media/AudioDeviceInfo)
+The Android 14 Aura puck audio observation on December 1, 2026 used build `UXP4.261012.001.O5`. With Aura, Cam Link 4K and USB3 Video attached, Android’s audio policy named the active USB port XREAL AURA. A physical app test saw the same port ID as a built-in speaker named Android XR Puck. The app-visible USB inventory contained the two capture cards, each with an audio input. Based on that observation, the viewer can request the unique built-in output with that name on `axrpuck` even if the active output is a USB peripheral. Logic tests cover unique and ambiguous targets. Switching from the DJI output with both devices attached still requires a physical check. [Android playback routing API](https://developer.android.com/reference/android/media/AudioRouting) · [Audio device types and IDs](https://developer.android.com/reference/android/media/AudioDeviceInfo)
 
 ## Glasses display controls
 

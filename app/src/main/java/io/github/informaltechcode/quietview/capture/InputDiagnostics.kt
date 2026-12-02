@@ -4,9 +4,16 @@ package io.github.informaltechcode.quietview.capture
 import kotlin.math.abs
 
 /** Device-independent mode identity. Descriptor indexes and endpoints belong to a single open. */
-data class ModePreference(val format: VideoFormat, val width: Int, val height: Int, val interval100ns: Int) {
+data class ModePreference @JvmOverloads constructor(
+    val format: VideoFormat, val width: Int, val height: Int, val interval100ns: Int,
+    val pixelAspect: Float? = null,
+) {
+    /** Older saved choices had no aspect and used the first matching descriptor. */
+    fun matches(mode: VideoMode): Boolean = format == mode.format && width == mode.width && height == mode.height &&
+        interval100ns == mode.interval100ns && (pixelAspect == null || pixelAspect == mode.pixelAspect)
+
     companion object {
-        fun from(mode: VideoMode) = ModePreference(mode.format, mode.width, mode.height, mode.interval100ns)
+        fun from(mode: VideoMode) = ModePreference(mode.format, mode.width, mode.height, mode.interval100ns, mode.pixelAspect)
     }
 }
 

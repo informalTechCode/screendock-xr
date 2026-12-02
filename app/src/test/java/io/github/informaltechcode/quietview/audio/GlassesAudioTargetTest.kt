@@ -6,42 +6,34 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GlassesAudioTargetTest {
-    // On the Aura puck the USB glasses port appeared to the app as its current built-in speaker.
+    // On the Aura puck the USB glasses port appeared to the app as a built-in speaker.
     private val speakerId = 765
 
     private fun resolve(
         named: List<Int> = emptyList(),
-        usbOutputs: List<Int> = emptyList(),
-        speakers: List<Int> = listOf(speakerId),
-        current: Int? = speakerId,
-        canRetryPuckSpeaker: Boolean = true,
-    ): Int? = chooseGlassesOutput(named, usbOutputs, speakers, current, canRetryPuckSpeaker)
+        puckSpeakers: List<Int> = listOf(speakerId),
+        auraPuck: Boolean = true,
+    ): Int? = chooseGlassesOutput(named, puckSpeakers, auraPuck)
 
     @Test fun uniqueNamedGlassesTakePriorityAcrossDevices() {
-        assertEquals(57, resolve(named = listOf(57), usbOutputs = listOf(57, 62), canRetryPuckSpeaker = false))
+        assertEquals(57, resolve(named = listOf(57)))
+        assertEquals(57, resolve(named = listOf(57), auraPuck = false))
     }
 
     @Test fun conflictingNamedOutputsCannotUseSpeakerFallback() {
         assertNull(resolve(named = listOf(57, 62)))
     }
 
-    @Test fun verifiedPuckSelectsItsSoleCurrentSpeaker() {
+    @Test fun verifiedPuckCanSelectItsSpeakerIndependentlyOfTheCurrentRoute() {
         assertEquals(speakerId, resolve())
     }
 
-    @Test fun genericSpeakerRequiresKnownPuckWithoutCompetingPlaybackPeripheral() {
-        assertNull(resolve(canRetryPuckSpeaker = false))
+    @Test fun puckNamedSpeakerRequiresKnownPuck() {
+        assertNull(resolve(auraPuck = false))
     }
 
-    @Test fun visibleUsbOutputBlocksGenericSpeakerFallback() {
-        assertNull(resolve(usbOutputs = listOf(62)))
-        assertNull(resolve(usbOutputs = listOf(62), current = 62))
-    }
-
-    @Test fun genericSpeakerMustBePresentUniqueAndCurrent() {
-        assertNull(resolve(speakers = emptyList()))
-        assertNull(resolve(speakers = listOf(speakerId, 8)))
-        assertNull(resolve(current = null))
-        assertNull(resolve(current = 8))
+    @Test fun puckNamedSpeakerMustBePresentAndUnique() {
+        assertNull(resolve(puckSpeakers = emptyList()))
+        assertNull(resolve(puckSpeakers = listOf(speakerId, 8)))
     }
 }

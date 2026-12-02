@@ -16,7 +16,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-data class RenderScene(val planes: List<Plane> = emptyList(), val spatial: Boolean = false, val brightness: Int = 100)
+data class PictureClarity(val sharpness: Int = 60, val shadowContrast: Int = 60)
+
+data class RenderScene(
+    val planes: List<Plane> = emptyList(),
+    val spatial: Boolean = false,
+    val brightness: Int = 100,
+    val pictureClarity: PictureClarity? = null,
+)
 
 /** Its display-paced worker owns all EGL and texture resources. */
 class SceneView(

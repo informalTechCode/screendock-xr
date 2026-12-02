@@ -36,6 +36,7 @@ enum class InputStatus(val label: String) {
     PAUSED("Waiting for the selected capture card"),
     DENIED("USB capture access denied"),
     UNSUPPORTED("No supported MJPEG or YUY2 modes"),
+    BANDWIDTH("Insufficient USB bandwidth for this video mode"),
     BUSY("Capture interface busy or unavailable"),
     ERROR("Capture stopped after a transport error"),
 }
@@ -62,6 +63,8 @@ class InputController(
         internal var descriptorChoice: VideoMode? = null
         internal var requireExactMode = false
         internal var attemptedMode: VideoMode? = null
+        internal var firstFrameFallback: VideoMode? = null
+        internal var firstFrameDeadline = 0L
         internal var trial: ModeTrial? = null
         internal var trialMessage: String? = null
         var play: UvcSession? = null
@@ -256,7 +259,7 @@ class InputController(
 
     internal fun suggestedMode(index: Int): VideoMode? {
         val slot = slots[index]
-        if (slot.trial != null || slot.status !in setOf(InputStatus.ACTIVE, InputStatus.ERROR, InputStatus.BUSY)) return null
+        if (slot.trial != null || slot.status !in setOf(InputStatus.ACTIVE, InputStatus.ERROR, InputStatus.BUSY, InputStatus.BANDWIDTH)) return null
         return slot.attemptedMode?.let { lowerBandwidthMode(it, slot.choices) }
     }
 
@@ -291,6 +294,7 @@ class InputController(
         slot.permissionIntent = null
         slot.trial = null
         slot.trialMessage = null
+        slot.firstFrameFallback = null
         beforeStop(index)
         sources.set(index, null)
         slot.worker.execute { closeSession(slot) }
@@ -335,11 +339,19 @@ class InputController(
                 continue
             }
             val device = slot.device ?: continue
+            val play = slot.play
+            if (slot.firstFrameFallback != null && play?.hasDecodedFrame() == true) slot.firstFrameFallback = null
+            val fallback = slot.firstFrameFallback
             when {
                 devices.none { it.connectionKey == device.connectionKey } -> stop(slot.index, InputStatus.DETACHED)
                 slot.play != null && !stillGranted(device) -> stop(slot.index, InputStatus.DENIED)
                 slot.play?.let { play -> slot.trial?.needsRollback(SystemClock.elapsedRealtime(),
                     play.hasDecodedFrame(), play.failure != null) } == true -> restoreMode(slot.index, automatic = true)
+                fallback != null && play != null &&
+                    (play.failure != null || SystemClock.elapsedRealtime() >= slot.firstFrameDeadline) -> {
+                    startSelection(slot.index, device, slot.preference, ModePreference.from(fallback), descriptor = fallback)
+                    slot.detail = "YUY2 delivered no video. Trying MJPEG."
+                }
                 slot.play?.failure != null -> {
                     val failure = slot.play?.failure
                     val successfulTrial = slot.trial
@@ -370,6 +382,7 @@ class InputController(
         val device = slot.device ?: return
         val generation = slot.generation
         val requested = slot.openingMode
+        val preference = slot.preference
         val descriptor = slot.descriptorChoice
         val strict = slot.requireExactMode
         val concurrent = slots.count { it.device != null }
@@ -386,6 +399,7 @@ class InputController(
             var audio: List<AudioMode> = emptyList()
             var status = InputStatus.BUSY
             var detail: String? = null
+            var firstFrameFallback: VideoMode? = null
             var retryDelay: Long? = null
             var connection: UsbDeviceConnection? = null
             try {
@@ -397,16 +411,43 @@ class InputController(
                     ?: throw UsbStreamException(5, "Android could not read the capture card’s USB descriptors.")
                 choices = UvcDescriptors.parse(descriptors, configuration)
                 if (choices.isNotEmpty()) audio = UacDescriptors.parse(descriptors, configuration)
-                val exact = descriptor?.takeIf { it in choices } ?: choices.firstOrNull { ModePreference.from(it) == requested }
-                val mode = if (strict) exact else exact ?: UvcDescriptors.balanced(
-                    choices, concurrent, severeThermalPressure = thermal >= PowerManager.THERMAL_STATUS_SEVERE,
+                val exact = descriptor?.takeIf { it in choices } ?: requested?.let { choices.firstOrNull(it::matches) }
+                fun best(available: List<VideoMode>) = UvcDescriptors.balanced(
+                    available, concurrent, severeThermalPressure = thermal >= PowerManager.THERMAL_STATUS_SEVERE,
                     preferText = preferText,
                 )
+                val mode = if (strict) exact else exact ?: best(choices)
                 attempted = mode
                 if (requested != null && exact == null) detail = if (strict) "Requested mode is unavailable." else "Saved mode unavailable. Using automatic."
                 if (mode != null) {
-                    if (slot.generation != generation || !visible) return@execute
-                    result = UvcCapture.open(connection, mode, allowKernelHandoff = true)
+                    val automatic = !strict && (preference == null || exact == null)
+                    var candidate: VideoMode = mode
+                    // A descriptor selected as the automatic startup fallback follows a failed raw stream.
+                    var available = if (automatic && descriptor == mode && mode.format == VideoFormat.MJPEG)
+                        choices.filter { it.format == VideoFormat.MJPEG } else choices
+                    while (true) {
+                        if (slot.generation != generation || !visible) return@execute
+                        if (!stillGranted(device)) throw SecurityException()
+                        attempted = candidate
+                        val jpeg = if (automatic && candidate.format == VideoFormat.YUY2)
+                            best(available.filter { it.format == VideoFormat.MJPEG }) else null
+                        try {
+                            result = UvcCapture.open(connection, candidate, allowKernelHandoff = true)
+                            firstFrameFallback = jpeg
+                            break
+                        } catch (error: UsbStreamException) {
+                            val hd = UvcDescriptors.automaticBandwidthFallback(candidate, available, error.error, automatic)
+                            if (hd != null) {
+                                candidate = hd
+                                available = available.filter { it.width <= hd.width && it.height <= hd.height }
+                                detail = "Automatic switched to 1080p due to USB bandwidth."
+                            } else if (jpeg != null && rawModeStartupError(error.error)) {
+                                candidate = jpeg
+                                available = available.filter { it.format == VideoFormat.MJPEG }
+                                detail = "YUY2 could not start. Automatic switched to MJPEG."
+                            } else throw error
+                        }
+                    }
                     slot.workerSession = result
                     status = InputStatus.ACTIVE
                 } else status = InputStatus.UNSUPPORTED
@@ -416,8 +457,12 @@ class InputController(
                 status = InputStatus.ERROR
                 detail = captureError(12).message
             } catch (error: UsbStreamException) {
-                status = if (error.error in listOf(1, 13)) InputStatus.DENIED else InputStatus.BUSY
-                detail = error.message
+                status = when (error.error) {
+                    1, 13 -> InputStatus.DENIED
+                    USB_BANDWIDTH_ERROR -> InputStatus.BANDWIDTH
+                    else -> InputStatus.BUSY
+                }
+                detail = error.message.takeUnless { status == InputStatus.BANDWIDTH }
                 retryDelay = usbOpenRetryDelay(error.error, retriesUsed, resuming)
             } catch (_: Exception) {
                 status = InputStatus.BUSY
@@ -447,15 +492,20 @@ class InputController(
                 }
                 slot.choices = choices
                 slot.attemptedMode = attempted
-                slot.requested = attempted?.takeIf { ModePreference.from(it) == slot.preference }
+                slot.requested = attempted?.takeIf { slot.preference?.matches(it) == true }
+                if (opened != null && slot.requested != null) slot.preference = ModePreference.from(opened.mode)
                 slot.audioChoices = audio
                 slot.play = opened
+                slot.firstFrameFallback = firstFrameFallback
+                slot.firstFrameDeadline = SystemClock.elapsedRealtime() + 5_000L
                 slot.status = status
                 slot.detail = detail
                 if (opened != null) {
                     sources.set(slot.index, RenderSource(opened::latest))
                     notifySpeed(device, opened.speed)
-                } else if (slot.trial != null && status in setOf(InputStatus.BUSY, InputStatus.ERROR, InputStatus.UNSUPPORTED)) {
+                } else if (slot.trial != null && status in setOf(
+                    InputStatus.BUSY, InputStatus.ERROR, InputStatus.UNSUPPORTED, InputStatus.BANDWIDTH,
+                )) {
                     restoreMode(slot.index, automatic = true)
                     return@post
                 } else {
@@ -501,14 +551,21 @@ private data class ResumeInput(val attachment: String, val preference: ModePrefe
 }
 
 private fun Bundle.putMode(key: String, mode: ModePreference?) {
-    if (mode != null) putIntArray(key, intArrayOf(mode.format.ordinal, mode.width, mode.height, mode.interval100ns))
+    if (mode == null) return
+    val identity = intArrayOf(mode.format.ordinal, mode.width, mode.height, mode.interval100ns)
+    putIntArray(key, mode.pixelAspect?.let { identity + it.toBits() } ?: identity)
 }
 
 private fun Bundle.mode(key: String): ModePreference? {
-    val data = getIntArray(key)?.takeIf { it.size == 4 } ?: return null
+    val data = getIntArray(key)?.takeIf { it.size in 4..5 } ?: return null
     val format = VideoFormat.entries.getOrNull(data[0]) ?: return null
-    return ModePreference(format, data[1], data[2], data[3])
+    val aspect = data.getOrNull(4)?.let { Float.fromBits(it) }
+    if (aspect != null && (!aspect.isFinite() || aspect <= 0f)) return null
+    return ModePreference(format, data[1], data[2], data[3], aspect)
 }
+
+/** Errors which may be specific to the format, payload size or endpoint negotiation. */
+internal fun rawModeStartupError(error: Int): Boolean = error in setOf(5, 12, 22, USB_BANDWIDTH_ERROR, 32, 34, 71, 75, 110)
 
 internal fun usbOpenRetryDelay(error: Int, retriesUsed: Int, resuming: Boolean = false): Long? {
     // Linux EIO, EAGAIN, EPROTO and ETIMEDOUT can occur while a newly enumerated device settles.

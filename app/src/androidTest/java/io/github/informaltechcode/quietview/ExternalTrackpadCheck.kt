@@ -134,7 +134,7 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         aim()
         stroke()
         await { field(activity, "selected") == 1 && button("Move, resize and angle") != null }
-        tap("Cancel")
+        tap("Done")
         stroke(hold = true)
         await { button("Brightness") != null && button("Aspect ratio") != null }
         tap("Rotate picture")
@@ -207,7 +207,7 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         }
         check(pointer.position == PointerPosition(.5f, .5f))
         tap("Controls")
-        tap("Settings")
+        tap("Display settings")
         tap("Glasses display settings")
         fun brightnessSlider() = WindowInspector.getGlobalWindowViews().asSequence().filter { it.isShown }.flatMap(::views)
             .filterIsInstance<SeekBar>().firstOrNull { it.isShown && it.contentDescription == "Workspace brightness" }

@@ -13,7 +13,7 @@ Use synthetic patterns and tones for tests. Record the viewer version or source 
 | Selected USB audio | Use a composite UAC1/UAC2 capture card, a second distinct card, and a known flash/click source. Check automatic Display 1, explicitly selected audio, mute and switching, privacy and focus loss, unplug, wired headset route change, and information shown in the controller. Measure physical A/V offset and drift externally. |
 | Sustained load and latency | Run at least 30 minutes with up to five distinct synthetic HDMI patterns, mixed negotiated rates, movement, settings changes, and thermal monitoring. Track queue/memory, late-frame and render timing distributions. Use a high-speed external camera or equivalent physical tool for source-to-eye latency. |
 
-For input monitoring during these tests, select the display, open **Controls → Settings**, turn on **Developer tools** and choose **Check input**. Use **Capture statistics** in the same menu for counters, clock drift and buffers. Enable Developer tools separately in each installed viewer.
+For input monitoring during these tests, select the display, open **Controls → Application settings**, turn on **Developer tools** and choose **Check input**. Use **Capture statistics** in the same menu for counters, clock drift and buffers. Enable Developer tools separately in each installed viewer.
 
 ## Verify first connection and ownership
 
@@ -65,9 +65,9 @@ Dim one Full Space panel to 50% and check the neighboring feed and controller. E
 
 Use an HDMI source that emits a repeating synthetic flash and click together. With a supported card in Display 1 and an unlocked device, verify the default begins audible playback. Check the route and signal indicator in diagnostics. Mute, choose another live card and return to automatic. Test volume, focus loss, USB unplug, and an output-route change. In each step record whether video continued, whether Android changed audio focus, and which route was active.
 
-With all three viewers visible in Home Space, assign one audio-capable card to each and play a distinct sound through every card. Enable each source and listen for all three on the same output. Mute each viewer in turn. Save and reload the Primary and original Companion pair and a local setup for Companion 2. Start playback in another media app and check how each viewer responds with its selected mixing policy.
+With all three viewers visible in Home Space, assign one audio-capable card to each and play a distinct sound through every card. Enable each source and listen for all three on the same output. Mute each viewer in turn. Save all three viewers, change their assignments and audio choices, then restore from Companion 2 and check each viewer's original choices. Repeat with a Primary and Companion 2 setup while Companion plays a third source. Start playback in another media app and check how each viewer responds with its selected mixing policy.
 
-On the puck, verify **Controls → Settings → Mix with other apps** is on by default after a new install or an upgrade from v0.2.0. Play a video in YouTube and listen for both the video and the capture card on the glasses. Mute the game in **Audio source** and verify that YouTube remains audible. Repeat with mixing off and check how the viewer responds when YouTube takes focus. Record the actual playback route, especially if a USB camera is attached.
+On the puck, verify **Controls → Application settings → Mix with other apps** is on by default after a new install or an upgrade from v0.2.0. Play a video in YouTube and listen for both the video and the capture card on the glasses. Mute the game in **Audio source** and verify that YouTube remains audible. Repeat with mixing off and check how the viewer responds when YouTube takes focus. Record the actual playback route, especially if a USB camera is attached.
 
 In **Check input**, silence the HDMI source and verify the incoming meter falls while the card stays connected. Play the test tone on the selected Android route and listen for it at the expected output. Restore the source audio and compare the meter with the audible signal.
 

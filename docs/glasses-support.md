@@ -4,12 +4,12 @@ On Android XR, the native workspace uses the system XR runtime for head tracking
 
 ## Adjust the glasses display on a phone
 
-Open an external workspace, then choose **Controls → Settings → Glasses display settings**. You can also reach it through **Controls → Glasses controls**.
+Open an external workspace, then choose **Controls → Display settings → Glasses display settings**. You can also reach it through **Controls → Glasses controls**.
 
 | Control | What changes |
 | --- | --- |
 | Workspace brightness | Dims all video feeds in the glasses for this workspace session. Use **Picture brightness** in a display’s settings to dim one feed. The native Aura puck workspace also has that per-feed adjustment. |
-| Refresh rate | Requests one of the rates Android advertises at the current resolution. The settings show the requested rate and Android’s active mode. **Automatic** lets Android choose. The available rates depend on the phone, glasses, cable and dock. Capture input frame rate is set separately in **Video mode**. |
+| Refresh rate | Requests one of the rates Android advertises at the current resolution. The settings show the requested rate and Android’s active mode. **Automatic** lets Android choose. The available rates depend on the phone, glasses, cable and dock. Capture input frame rate is set separately in **Capture format & resolution**. |
 | Glasses brightness | Adjusts the optical brightness of an explicitly selected Rokid Air or Max after the glasses report a valid level over USB. Air offers levels 1 to 7. Max offers 0 to 100% in 10-point steps. The app reads the setting back after a change. Physical verification with ScreenDock XR is pending. |
 | Aura input mode | With **Track XREAL Aura** connected, choose between 2D and full side-by-side (SBS) input. The glasses and Android display must both confirm the change for the picture to appear. In external display mode, the **+ / −** buttons on the right temple adjust optical brightness. The red **X** button cycles lens dimming. [Aura hardware controls](https://tutorials.xreal.com/docs/aura/introducing-aura/hardware-overview/#xreal-aura-glasses) |
 

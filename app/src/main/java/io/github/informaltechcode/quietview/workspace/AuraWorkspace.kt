@@ -35,6 +35,7 @@ import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.centeredRow
 import io.github.informaltechcode.quietview.render.FrameAccess
+import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.SceneView
 import java.util.function.Consumer
@@ -60,7 +61,7 @@ interface NativeWorkspace : AutoCloseable {
     fun placeSettingsAt(slot: Int, point: PanelPoint, quick: Boolean)
     fun sizeQuickSettings(widthPx: Int, heightPx: Int)
     fun restoreSettingsPosition()
-    fun update(planes: List<Plane>)
+    fun update(planes: List<Plane>, pictureClarity: PictureClarity?)
     fun preferHomeAspectRatio(ratio: Float?)
 }
 
@@ -74,6 +75,7 @@ class AuraWorkspace(
     private val changed: () -> Unit,
 ) : NativeWorkspace {
     private val panels = mutableMapOf<Int, SpatialPanel>()
+    private var pictureClarity: PictureClarity? = null
     override var allowScreenRecording = false
         set(value) {
             if (field == value) return
@@ -356,21 +358,26 @@ class AuraWorkspace(
         }
     }
 
-    override fun update(planes: List<Plane>) {
+    internal fun update(planes: List<Plane>) = update(planes, pictureClarity)
+
+    override fun update(planes: List<Plane>, pictureClarity: PictureClarity?) {
         if (!active || (sleeping && planes.isNotEmpty())) return
         val xr = session ?: return
         val parent = root ?: return
+        val clarityChanged = this.pictureClarity != pictureClarity
+        this.pictureClarity = pictureClarity
         val wanted = planes.mapTo(mutableSetOf()) { it.slot }
         for (slot in panels.keys.toList()) if (slot !in wanted) panels.remove(slot)?.detach()
         for (plane in planes) {
             val existing = panels[plane.slot]
-            if (existing?.plane == plane) continue
-            if (existing == null) {
+            if (existing?.plane == plane) {
+                if (clarityChanged) existing.updateContent(plane)
+            } else if (existing == null) {
                 val view = SceneView(activity, frames, secure = !allowScreenRecording, onFailure = {
                     status = "Android XR · live panel renderer unavailable"
                     changed()
                 })
-                view.update(RenderScene(listOf(plane)))
+                view.update(RenderScene(listOf(plane), pictureClarity = pictureClarity))
                 val entity = PanelEntity.create(xr, view, FloatSize2d(plane.size.width, plane.size.height),
                     "Display ${plane.slot + 1}", plane.pose(), parent)
                 entity.cornerRadius = 0f
@@ -464,7 +471,7 @@ class AuraWorkspace(
         fun updateContent(next: Plane) {
             plane = next
             view.contentDescription = next.label.ifBlank { "Display ${next.slot + 1}" }
-            view.update(RenderScene(listOf(next)))
+            view.update(RenderScene(listOf(next), pictureClarity = pictureClarity))
         }
 
         private fun move(proposed: Pose, finished: Boolean) {

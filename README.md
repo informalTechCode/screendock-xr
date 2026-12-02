@@ -17,18 +17,20 @@ Until the first ScreenDock XR release is available, you can try the reviewed sou
 
 1. Open the latest ScreenDock XR release and expand **Assets**. For your first viewer, download `ScreenDock-XR-<version>-<commit>.apk`. Open the downloaded APK on the phone, tablet or XR puck and choose **Install**. If Android asks, allow the browser or file manager to install it. [GitHub Releases](https://github.com/informalTechCode/screendock-xr/releases) · [Install from a computer or update](docs/user-guide.md#install-or-update)
 2. Connect the laptop or console’s **HDMI output** to the capture card’s **HDMI input**. Plug the card’s **USB output** into the Android device or puck and turn on the source.
-3. Open **ScreenDock XR** and keep it in focus. With one card, the viewer tries it in **Display 1**. With several cards, pick one. Allow Android’s camera and USB access prompts when shown. Leave **Video mode** on **Automatic** to use the card’s highest supported resolution at 30 fps when available.
+3. Open **ScreenDock XR** and keep it in focus. With one card, the viewer tries it in **Display 1**. With several cards, pick one. Allow Android’s camera and USB access prompts when shown. Leave **Capture format & resolution** on **Automatic** to prefer YUY2 and select its highest resolution at 30 fps when available. For a card that offers a higher resolution in MJPEG, choose **MJPEG** manually. [Choose a capture mode](docs/capture-compatibility.md#choose-a-mode)
 4. Once the picture appears, tap it to open **Controls**. Display 1 plays supported card audio automatically. Choose **Audio source** to mute or change feeds. If the viewer stays on the idle screen, tap **Controls → Select input** to pick the card manually.
 
-For a reminder of the workspace controls and gestures, open **Controls → Settings → Help**. If a card stays blank or silent, the troubleshooting guide walks through the connection and the optional input monitor. [Troubleshooting](docs/troubleshooting.md) · [User guide](docs/user-guide.md)
+<a href="docs/screenshots/controls.png"><img src="docs/screenshots/controls.png" alt="ScreenDock XR Controls on an Android emulator, showing display selection and workspace controls." width="360"></a>
 
-Game audio can play alongside YouTube or other media by default. To have a viewer pause or mute its capture audio when another app takes audio focus, turn off **Controls → Settings → Mix with other apps** in that viewer. [Audio settings](docs/audio.md)
+For a reminder of the workspace controls and gestures, open **Controls → Application settings → Help**. If a card stays blank or silent, the troubleshooting guide walks through the connection and the optional input monitor. [Troubleshooting](docs/troubleshooting.md) · [User guide](docs/user-guide.md)
+
+Game audio can play alongside YouTube or other media by default. To have a viewer pause or mute its capture audio when another app takes audio focus, turn off **Controls → Application settings → Mix with other apps** in that viewer. [Audio settings](docs/audio.md)
 
 ## Three windows in Aura Home Space
 
 For three independently placed capture windows in **Aura Home Space**, install **ScreenDock XR**, **ScreenDock XR Companion**, and **ScreenDock XR Companion 2** from the same build. Open ScreenDock XR, choose **Controls → Open Companion**, then choose **Controls → Open Companion 2** from either window. Give each viewer access to a different USB capture card and keep all three windows visible. You can place other Android apps alongside them.
 
-For a laptop and console, you can listen to both by opening their capture cards in separate viewers. Select a source in each viewer under **Controls → Audio source**. Each app can save its own setup. Primary and the original Companion can also save a pair. [Saved setups](docs/user-guide.md#save-and-restore-a-setup)
+For a laptop and console, you can listen to both by opening their capture cards in separate viewers. Select a source in each viewer under **Controls → Audio source**. Each app can save its own setup. Primary can also share a saved setup with either companion or both. [Saved setups](docs/user-guide.md#save-and-restore-a-setup)
 
 To place up to five feeds as separate panels in one viewer, choose **Controls → Enter workspace**. Confirming closes the other open ScreenDock viewers from the same build and releases their capture cards. Use **Add display → Select input** in the workspace to pick up a released card. Choose **Cancel** to keep the Home Space windows and their feeds running.
 
@@ -41,9 +43,9 @@ To place up to five feeds as separate panels in one viewer, choose **Controls �
 | XREAL Aura in Full Space | Up to five movable and resizable live panels in one app’s native Android XR workspace. |
 | Phone or tablet with external glasses | Movable panels in the glasses and a trackpad on the phone. Use **Move screen** on the phone to place the selected feed. Supported glasses can add rotation-only head tracking, including experimental XREAL Aura support over USB Ethernet. |
 
-With a phone workspace open, choose **Controls → Settings → Glasses display settings** to dim all feeds, see the active output, or request a refresh rate. Hardware controls depend on the connected model. [Adjust your glasses display](docs/user-guide.md#adjust-the-glasses-display-from-your-phone) · [Glasses support matrix](docs/glasses-support.md) · [Window behavior](docs/window-behavior.md)
+With a phone workspace open, choose **Controls → Display settings → Glasses display settings** to dim all feeds, see the active output, or request a refresh rate. Hardware controls depend on the connected model. [Adjust your glasses display](docs/user-guide.md#adjust-the-glasses-display-from-your-phone) · [Glasses support matrix](docs/glasses-support.md) · [Window behavior](docs/window-behavior.md)
 
-On a physical Aura puck, an UltraSemi USB3 card delivered 1080p30 MJPEG in Home Space and Full Space. The five-feed image above uses synthetic inputs. Simultaneous multi-card capture and external-glasses tracking still need physical verification. [Capture compatibility](docs/capture-compatibility.md#observed-setups) · [Hardware observations](docs/hardware-test-matrix.md)
+On a physical Aura puck, both an Elgato Cam Link 4K and an UltraSemi USB3 Video card delivered 1080p30 YUY2. In short Cam Link tests at the same resolution and rate, the viewer used about 30% less CPU time with YUY2 than with MJPEG. [Physical measurements](docs/performance.md#yuy2-and-mjpeg-on-the-aura-puck-december-2-2026) The five-feed image above uses synthetic inputs. Simultaneous multi-card capture and external-glasses tracking still need physical verification. [Capture compatibility](docs/capture-compatibility.md#observed-setups) · [Hardware observations](docs/hardware-test-matrix.md)
 
 ## Documentation
 
@@ -52,6 +54,6 @@ On a physical Aura puck, an UltraSemi USB3 card delivered 1080p30 MJPEG in Home 
 - **How the app works** · [Architecture](docs/architecture.md) · [Frame timing](docs/frame-timing.md) · [Performance](docs/performance.md) · [Privacy](PRIVACY.md) · [Threat model](docs/threat-model.md)
 - **Build and contribute** · [Development](docs/development.md) · [Testing](docs/testing.md) · [CI and signing](docs/ci-signing.md) · [Contributing](CONTRIBUTING.md) · [Licensing](docs/licensing.md)
 
-ScreenDock XR processes video and audio on your device. It protects the picture from screenshots and screen sharing by default. To film a demo, turn on **Settings → Developer tools → Allow screen recording** in the viewer and use Android’s recorder. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Recording a feed](docs/user-guide.md#record-a-feed) · [Privacy details](PRIVACY.md)
+ScreenDock XR processes video and audio on your device. It protects the picture from screenshots and screen sharing by default. To film a demo, turn on **Application settings → Developer tools → Allow screen recording** in the viewer and use Android’s recorder. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Recording a feed](docs/user-guide.md#record-a-feed) · [Privacy details](PRIVACY.md)
 
 Original code uses the MIT license. The release compliance archive includes the bundled dependencies’ notices. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

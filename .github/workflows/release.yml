@@ -1,0 +1,72 @@
+name: Publish signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: Paste the Markdown release notes
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: screendock-xr-publish-release
+  cancel-in-progress: false
+
+jobs:
+  eligibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      android_run: ${{ steps.gate.outputs.android_run }}
+      android_attempt: ${{ steps.gate.outputs.android_attempt }}
+    steps:
+      - name: Require a manual run from main
+        shell: bash
+        run: test "$GITHUB_EVENT_NAME" = workflow_dispatch && test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Check administrator access and main CI
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          RELEASE_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 scripts/publish_release.py check
+
+  publish:
+    needs: eligibility
+    environment: release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: 21.0.10
+      - name: Verify pinned Java build
+        run: bash scripts/verify_java.sh
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: 3.12.11
+      - name: Install Android verification tools
+        run: bash scripts/install_android_tools.sh 'build-tools;36.0.0'
+      - name: Verify signed assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          RELEASE_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RELEASE_ANDROID_RUN: ${{ needs.eligibility.outputs.android_run }}
+          RELEASE_ANDROID_ATTEMPT: ${{ needs.eligibility.outputs.android_attempt }}
+        run: python scripts/publish_release.py publish

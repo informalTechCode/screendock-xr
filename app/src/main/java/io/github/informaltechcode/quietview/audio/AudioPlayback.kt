@@ -79,10 +79,9 @@ class AudioPlayback(
             report("Select a display with playing USB audio first.")
             return
         }
-        val route = try { playing.routedDevice } catch (_: IllegalStateException) { null }
-        val glasses = glassesTarget(route)
-        if (glasses == null) {
-            report("Android could not identify a single connected XREAL AURA audio output.")
+        if (glassesTarget() == null) {
+            val current = routeName?.let { " Current Android output: $it." }.orEmpty()
+            report("Android did not expose a unique glasses output.$current Choose the glasses as the Android media output and try again.")
             return
         }
         retry.begin(
@@ -93,22 +92,19 @@ class AudioPlayback(
                 changed()
             },
             reopen = {
-                val target = glassesTarget(route)
                 when {
                     dead || source !== input || pausedForFocus -> retry.finish("Audio retry canceled.")
                     manager?.isMicrophoneMute != false || !allowed(input.device) -> mute("Muted · USB audio access unavailable")
                     callInterruptsMix() -> mute("Muted · call in progress")
-                    target == null || target.id != glasses.id -> mute("Muted · glasses output changed during retry")
-                    else -> startStream(input.slot, input.device, input.mode, target.id, target)
+                    else -> startStream(input.slot, input.device, input.mode, glassesRetry = true)
                 }
             },
             report = report,
         )
     }
 
-    private fun glassesTarget(current: AudioDeviceInfo?) = try {
-        glassesAudioTarget(manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray(),
-            usb?.deviceList?.values.orEmpty(), current)
+    private fun glassesTarget() = try {
+        glassesAudioTarget(manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray())
     } catch (_: SecurityException) {
         null
     }
@@ -203,7 +199,7 @@ class AudioPlayback(
     }
 
     private fun startStream(slot: Int, device: UsbDevice, mode: AudioMode, resumeRouteId: Int? = null,
-                            preferred: AudioDeviceInfo? = null) {
+                            glassesRetry: Boolean = false) {
         val epoch = generation.get()
         status = "Opening Display ${slot + 1} audio"
         changed()
@@ -215,7 +211,7 @@ class AudioPlayback(
                 } catch (_: SecurityException) {
                     // Keep the default worker priority on systems that reserve audio priority.
                 }
-                play(epoch, slot, device, mode, resumeRouteId, preferred)
+                play(epoch, slot, device, mode, resumeRouteId, glassesRetry)
             } catch (failure: UsbStreamException) {
                 end(epoch, "Muted · ${failure.message}")
             } catch (_: Exception) {
@@ -257,9 +253,7 @@ class AudioPlayback(
         synchronized(output) { output.getAndSet(null)?.let(::silence) }
     }
 
-    private inner class RoutedOutput(
-        val track: AudioTrack, val requiredId: Int?, private val epoch: Int, private val slot: Int,
-    ) : AutoCloseable {
+    private inner class RoutedOutput(val track: AudioTrack, val requiredId: Int?, private val epoch: Int) : AutoCloseable {
         val actualId = AtomicInteger(-1)
         private var listening = false
         private val listener = AudioRouting.OnRoutingChangedListener {
@@ -267,11 +261,11 @@ class AudioPlayback(
                 if (generation.get() != epoch || output.get() !== track) return@OnRoutingChangedListener
                 val route = track.routedDevice
                 val oldId = actualId.get()
-                if ((route != null && requiredId != null && route.id != requiredId) ||
-                    (oldId != -1 && oldId != route?.id)) {
+                if (oldId != -1 && oldId != route?.id) {
                     mute("Muted · audio route changed")
-                } else if (route != null && actualId.compareAndSet(-1, route.id)) {
-                    status = "Display ${slot + 1} · ${route.productName}"
+                } else if (route != null && (requiredId == null || route.id == requiredId) &&
+                    actualId.compareAndSet(-1, route.id)) {
+                    status = "Android output: ${route.productName}"
                     changed()
                 }
             }
@@ -301,7 +295,7 @@ class AudioPlayback(
     }
 
     private fun play(epoch: Int, slot: Int, device: UsbDevice, mode: AudioMode, resumeRouteId: Int?,
-                     preferred: AudioDeviceInfo?) {
+                     glassesRetry: Boolean) {
         if (manager?.isMicrophoneMute == true || !allowed(device)) {
             end(epoch, "Muted · USB audio access unavailable")
             return
@@ -320,6 +314,13 @@ class AudioPlayback(
         }
         source.use {
             if (generation.get() != epoch) return
+            // Resolve again after opening capture so a retry can pick up a newly exposed Aura route.
+            val preferred = glassesTarget()
+            if (preferred == null && (glassesRetry || isAuraAudioPuck())) {
+                end(epoch, "Muted · Android did not expose a unique glasses output")
+                return
+            }
+            val requiredRouteId = preferred?.id ?: resumeRouteId
             val format = source.mode
             val outputRate = manager?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
                 ?.takeIf { it in 32_000..96_000 } ?: format.sampleRate
@@ -329,7 +330,7 @@ class AudioPlayback(
                 return
             }
             val queueTarget = initial.sampleRate / 50
-            val playback = RoutedOutput(initial, resumeRouteId, epoch, slot)
+            val playback = RoutedOutput(initial, requiredRouteId, epoch)
             val input = ByteArray(maxOf(16_384, format.minimumReadBytes))
             val samples = ShortArray(input.size * 3)
             val resampler = PcmResampler(format.sampleRate, initial.sampleRate, format.channels, format.subframeBytes)
@@ -352,8 +353,8 @@ class AudioPlayback(
                 var lastSignal = 0L
                 var peak = 0
                 var receivedPcm = false
-                var gate = resumeRouteId?.let { PlaybackRouteGate(initial, it) }
-                var reportReopened = preferred != null
+                var gate = requiredRouteId?.let { PlaybackRouteGate(initial, it) }
+                var reportReopened = glassesRetry
                 var firstWriteDeadline = Long.MAX_VALUE
                 while (generation.get() == epoch) {
                     val count = source.read(input)
@@ -394,7 +395,8 @@ class AudioPlayback(
                         try {
                             if (!gate.poll()) continue
                         } catch (_: IllegalStateException) {
-                            end(epoch, "Muted · previous output unavailable")
+                            end(epoch, if (preferred == null) "Muted · previous output unavailable"
+                                else "Muted · Android did not route audio to ${preferred.productName}")
                             break
                         }
                         submitted = gate.submittedFrames

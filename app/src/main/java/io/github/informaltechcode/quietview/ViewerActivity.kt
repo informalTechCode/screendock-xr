@@ -5,12 +5,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -24,6 +26,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,7 +37,9 @@ import io.github.informaltechcode.quietview.audio.AudioPlayback
 import io.github.informaltechcode.quietview.capture.InputController
 import io.github.informaltechcode.quietview.capture.InputStatus
 import io.github.informaltechcode.quietview.capture.StableCaptureInventory
+import io.github.informaltechcode.quietview.capture.UsbSpeed
 import io.github.informaltechcode.quietview.capture.UvcSession
+import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.capture.VideoMode
 import io.github.informaltechcode.quietview.capture.captureResolutions
 import io.github.informaltechcode.quietview.capture.connectionKey
@@ -50,6 +55,7 @@ import io.github.informaltechcode.quietview.geometry.centeredRow
 import io.github.informaltechcode.quietview.geometry.MAX_PANEL_SIZE
 import io.github.informaltechcode.quietview.geometry.MIN_PANEL_SIZE
 import io.github.informaltechcode.quietview.setups.ViewerSetup
+import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.RenderSource
 import io.github.informaltechcode.quietview.render.PanelHandle
@@ -106,6 +112,17 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var pairing: ViewerPairing
     private lateinit var inputCheck: CheckInputPanel
     private val viewerPreferences by lazy { getPreferences(Context.MODE_PRIVATE) }
+    private var pictureClarityEnabled: Boolean
+        get() = viewerPreferences.getBoolean("picture_clarity", false)
+        set(value) = viewerPreferences.edit { putBoolean("picture_clarity", value) }
+    private val pictureClarityLevels: PictureClarity
+        get() {
+            val defaults = PictureClarity()
+            return PictureClarity(
+                sharpness = viewerPreferences.getInt("picture_sharpness", defaults.sharpness).coerceIn(0, 100),
+                shadowContrast = viewerPreferences.getInt("picture_shadow_contrast", defaults.shadowContrast).coerceIn(0, 100),
+            )
+        }
     private val developerTools get() = viewerPreferences.getBoolean("developer_tools", false)
     private val allowScreenRecording get() = developerTools && viewerPreferences.getBoolean("allow_screen_recording", false)
     private val restoreCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -237,7 +254,7 @@ class ViewerActivity : ComponentActivity() {
         chrome.setups.setOnClickListener { chrome.closeMenu(); pairing.menus.show() }
         for (peer in pairing.peers) {
             chrome.addViewerLauncher(peer.openLabel) {
-                if (!peer.launch()) dialogs.message("Viewer unavailable", "Install the matching ${peer.name} APK to open this viewer.")
+                if (!peer.launch()) showViewerDownload(peer.name)
             }
         }
         chrome.enlarge.setOnClickListener {
@@ -439,9 +456,11 @@ class ViewerActivity : ComponentActivity() {
         val activePlane = planes.firstOrNull { it.slot == selected }
         preview.visibility = if (spatial) View.GONE else View.VISIBLE
         val flat = if (tiled) live else listOfNotNull(activePlane)
-        preview.update(RenderScene(if (spatial || !screenAvailable) emptyList() else flat))
+        val clarity = if (pictureClarityEnabled) pictureClarityLevels else null
+        preview.update(RenderScene(if (spatial || !screenAvailable) emptyList() else flat, pictureClarity = clarity))
         if (planes.none { it.slot == enlarged }) enlarged = null
-        xr?.update(if (screenAvailable) live.map { if (it.slot == enlarged) it.enlargedInPlace() else it } else emptyList())
+        val xrPlanes = if (screenAvailable) live.map { if (it.slot == enlarged) it.enlargedInPlace() else it } else emptyList()
+        xr?.update(xrPlanes, clarity)
         xr?.takeUnless { it.active }?.let { workspace ->
             if (tiled || !layout.fitHomeWindow) workspace.preferHomeAspectRatio(null)
             else if (slot.play?.hasRecentFrame() == true) pictureRatio(selected)?.let(workspace::preferHomeAspectRatio)
@@ -458,7 +477,8 @@ class ViewerActivity : ComponentActivity() {
                 focused != null -> live.filter { it.slot == focused }
                 else -> live
             }
-            external.update(externalPlanes, spatial = !externalTiles, tracked = trackingActive, brightness = glassesSettings.brightness)
+            external.update(RenderScene(externalPlanes, spatial = !externalTiles, brightness = glassesSettings.brightness,
+                pictureClarity = clarity), tracked = trackingActive)
         }
         if (screenAvailable && (live.isNotEmpty() || spatial)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -475,8 +495,8 @@ class ViewerActivity : ComponentActivity() {
         chrome.modes.isEnabled = slot.choices.isNotEmpty() && activePlane != null
         chrome.tile.visibility = if (spatial) View.GONE else View.VISIBLE
         chrome.tile.text = if (tiled) "Single feed" else "Tile feeds"
-        chrome.layout.isEnabled = activePlane != null
-        val audioName = (audio.selected ?: desiredAudioSlot)?.let(::displayName) ?: "Muted"
+        val audioInput = (audio.selected ?: desiredAudioSlot)?.let { inputs.slots[it] }
+        val audioName = audioInput?.index?.let(::displayName) ?: "Muted"
         val audioSource = "Audio source · $audioName"
         val workspaceAction = when {
             pendingWorkspaceEntry != null -> "Releasing other viewers’ inputs…"
@@ -492,13 +512,12 @@ class ViewerActivity : ComponentActivity() {
             !inputs.hostAvailable -> "USB capture is unavailable on this device."
             renderFailed && !spatial -> "OpenGL output unavailable."
             activePlane == null -> "Add a display to connect an input."
-            play != null && !hasFrame -> "Waiting for a picture from the source"
-            play != null -> if (developerTools) play.mode.label() else "Receiving video"
+            play != null && !hasFrame -> "Waiting for a picture from the source · ${play.mode.label()}"
+            play != null -> play.mode.label()
             else -> slot.status.label
         }
-        val speed = if (developerTools) play?.speed?.label() else null
+        val speed = play?.speed?.takeIf { it != UsbSpeed.UNKNOWN || developerTools }?.label()
         chrome.status.text = listOfNotNull(source, speed, slot.detail).joinToString(" · ")
-        val audioInput = desiredAudioSlot?.let { inputs.slots[it] }
         val audioStatus = when {
             audioInput == null -> audio.status
             audio.status == "Muted · audio focus unavailable" -> "Tap ${getString(R.string.app_name)} to play audio from $audioName"
@@ -520,7 +539,9 @@ class ViewerActivity : ComponentActivity() {
             else -> external.status
         }
         val workspaceFirst = xr?.available == true && !spatial && inputs.devices.size > 1
-        chrome.output(audioSource, audioStatus, workspaceAction, workspaceStatus, workspaceFirst)
+        val captureSource = audioInput?.device?.let { "Capture input: ${inputs.name(it)}" }
+        chrome.output(audioSource, listOfNotNull(captureSource, audioStatus).joinToString("\n"),
+            workspaceAction, workspaceStatus, workspaceFirst)
         chrome.workspace.isEnabled = pendingWorkspaceEntry == null
         val showIdle = !presenting && (spatial || renderFailed || flat.none { inputs.slots[it.slot].play?.hasRecentFrame() == true })
         val idleTitle = when {
@@ -663,38 +684,36 @@ class ViewerActivity : ComponentActivity() {
 
     private fun chooseMode(index: Int = selected) {
         val slot = inputs.slots[index]
-        if (slot.choices.isEmpty()) {
-            dialogs.message("Video mode", "No capture resolutions are available for Display ${index + 1}.")
+        val advertised = slot.choices
+        val title = getString(R.string.capture_format_resolution)
+        if (advertised.isEmpty()) {
+            dialogs.message(title, "No capture formats are available for Display ${index + 1}.")
             return
         }
         val current = slot.requested ?: slot.play?.mode
-        val sizes = captureResolutions(slot.choices, current)
         val generation = slot.generation
         fun applyMode(mode: VideoMode?) {
             if (slot.generation == generation) inputs.selectMode(index, mode)
         }
-        val automatic = if (sizes.any { size -> size.rates.any { it.fps == 30 } }) {
-            "Automatic · highest resolution at 30 fps"
-        } else "Automatic"
-        if (sizes.isEmpty()) {
-            val body = dialogs.body()
-            dialogs.note(body, "This input offers no 30 or 60 fps modes. Automatic uses its advertised frame rates.")
-            lateinit var dialog: AlertDialog
-            dialogs.action(body, automatic) { dialog.dismiss(); applyMode(null) }
-            dialog = dialogs.panel("Video mode", body, "Cancel")
-            return
+        val formats = listOf(VideoFormat.YUY2, VideoFormat.MJPEG).filter { format -> advertised.any { it.format == format } }
+        val selectedFormat = slot.requested?.let { formats.indexOf(it.format) + 1 } ?: 0
+        val formatGuide = dialogs.body().apply {
+            dialogs.note(this, getString(R.string.capture_format_yuy2_description))
+            dialogs.note(this, getString(R.string.capture_format_mjpeg_description))
         }
-        val requested = slot.requested
-        val selectedSize = if (requested == null) 0 else sizes.indexOfFirst { size ->
-            size.rates.any { it.mode == requested }
-        }.let { if (it >= 0) it + 1 else -1 }
-        dialogs.picker("Video mode", listOf(automatic) + sizes.map { it.label }, selectedSize) { choice ->
-            if (choice == 0) applyMode(null)
-            else {
-                val size = sizes[choice - 1]
-                if (size.rates.size == 1) applyMode(size.rates.single().mode)
-                else dialogs.picker(size.dimensions, size.rates.map { "${it.fps} fps" },
-                    size.rates.indexOfFirst { it.mode == current }) { rate -> applyMode(size.rates[rate].mode) }
+        dialogs.picker(title, listOf("Automatic") + formats.map { it.name }, selectedFormat, footer = formatGuide) { choice ->
+            if (slot.generation != generation) return@picker
+            if (choice == 0) {
+                applyMode(null)
+                return@picker
+            }
+            val format = formats[choice - 1]
+            val sizes = captureResolutions(advertised, format, current)
+            dialogs.picker("${format.name} resolution", sizes.map { it.label }, sizes.indexOfFirst { current in it.modes }) resolution@{ size ->
+                if (slot.generation != generation) return@resolution
+                val selectedSize = sizes[size]
+                dialogs.picker("${format.name} · ${selectedSize.label}", selectedSize.rateLabels,
+                    selectedSize.modes.indexOf(current)) { rate -> applyMode(selectedSize.modes[rate]) }
             }
         }
     }
@@ -711,11 +730,13 @@ class ViewerActivity : ComponentActivity() {
             }
         }
         val choices = sources.map { index ->
-            when (index) {
+            val name = when (index) {
                 null -> "Muted"
                 0 -> "${displayName(0)} (automatic)"
                 else -> displayName(index)
             }
+            val device = index?.let { inputs.slots[it].device }
+            if (device == null) name else "$name · ${inputs.name(device)}"
         }
         val glassesControls = dialogs.body()
         val result = dialogs.note(glassesControls, "Retry pauses this card’s audio for 5 seconds. Video keeps playing.").apply {
@@ -811,6 +832,22 @@ class ViewerActivity : ComponentActivity() {
                         else -> null
                     }
                 }) { external.show(display) }
+            }
+        }
+    }
+
+    private fun showViewerDownload(viewerName: String) {
+        val releasesUrl = "https://github.com/informalTechCode/screendock-xr/releases"
+        dialogs.confirm("Viewer unavailable", "Install the matching $viewerName APK to open this viewer.", "Download") {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(releasesUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                // Resolve a browser without matching a GitHub app link.
+                selector = Intent(Intent.ACTION_VIEW, Uri.parse("https:")).addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+            try {
+                startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                dialogs.message("Browser unavailable", "Open $releasesUrl on a device with a browser to download the APK.")
             }
         }
     }
@@ -953,7 +990,8 @@ class ViewerActivity : ComponentActivity() {
         if (point != null) xr?.placeSettingsAt(index, point, quick = gesture == PanelGesture.LONG_PRESS)
         if (gesture == PanelGesture.TAP) layoutMenu(index)
         else {
-            dialogs.picker("Display ${index + 1} quick settings", listOf("Brightness", "Aspect ratio", "Rotate picture", "Resolution")) {
+            dialogs.picker("Display ${index + 1} quick settings",
+                listOf("Brightness", "Aspect ratio", "Rotate picture", getString(R.string.capture_format_resolution))) {
                 when (it) {
                     0 -> brightness(index)
                     1 -> pictureFraming(index)
@@ -965,23 +1003,51 @@ class ViewerActivity : ComponentActivity() {
     }
 
     private fun layoutMenu(index: Int = selected) {
+        val pane = dialogs.body()
+        lateinit var dialog: AlertDialog
+        fun option(title: String, open: () -> Unit) = dialogs.action(pane, title) {
+            dialog.dismiss()
+            open()
+        }
+        val hasDisplay = layout.visible.any { it.slot == index }
         val spatial = xr?.active == true || (external.isPresenting && !externalTiles)
-        val name = displayName(index)
-        val remove = "Remove $name"
-        val labels = mutableListOf("Picture framing", "Rotate picture", "Picture brightness", "Name input")
-        if (spatial) labels.addAll(listOf("Move, resize and angle", "Fit window to source", "Arrange in a row", "Arrange in a stack", "Recenter"))
-        else if (xr?.available == true && !tiled) labels.add(if (layout.fitHomeWindow) "Allow free window resizing" else "Fit window to source")
-        labels.add(remove)
-        dialogs.picker(name, labels) { choice ->
-            when (labels[choice]) {
-                "Picture framing" -> pictureFraming(index)
-                "Rotate picture" -> pictureRotation(index)
-                "Picture brightness" -> brightness(index)
-                "Name input" -> dialogs.name("Name input", layout[index].label) {
+        dialogs.section(pane, getString(R.string.viewer_display_settings))
+        option(getString(R.string.picture_clarity)) { showPictureClarity(index) }
+        if (hasDisplay) {
+            val name = displayName(index)
+            dialogs.section(pane, getString(R.string.selected_display_settings, name))
+            option("Picture framing") { pictureFraming(index) }
+            option("Rotate picture") { pictureRotation(index) }
+            option("Picture brightness") { brightness(index) }
+            option(getString(R.string.capture_format_resolution)) { chooseMode(index) }
+                .isEnabled = inputs.slots[index].choices.isNotEmpty()
+            option("Name input") {
+                dialogs.name("Name input", layout[index].label) {
                     layout.update(layout[index].copy(label = it))
                     redraw()
                 }
-                remove -> dialogs.confirm("Remove $name?", "This removes $name from the current layout and stops its input.", "Remove display") {
+            }
+            if (spatial) {
+                option("Move, resize and angle") { editPlane(index) }
+                option("Fit window to source") {
+                    val plane = layout[index]
+                    val fitted = pictureRatio(index)?.let { Aspect.fitWindow(plane.size, it) }
+                    if (fitted == null) {
+                        dialogs.message("Fit window to source", "Connect a live input with an aspect ratio that fits the panel limits.")
+                    } else {
+                        layout.update(plane.copy(size = fitted))
+                        redraw()
+                    }
+                }
+            } else if (xr?.available == true && !tiled) {
+                val title = if (layout.fitHomeWindow) "Allow free window resizing" else "Fit window to source"
+                option(title) {
+                    layout.fitHomeWindow = !layout.fitHomeWindow
+                    redraw()
+                }
+            }
+            option("Remove $name") {
+                dialogs.confirm("Remove $name?", "This removes $name from the current layout and stops its input.", "Remove display") {
                     pairing.forget(index)
                     layout.remove(index)
                     if (selected == index) {
@@ -991,28 +1057,18 @@ class ViewerActivity : ComponentActivity() {
                     inputs.stop(index)
                     redraw()
                 }
-                "Move, resize and angle" -> editPlane(index)
-                "Allow free window resizing" -> {
-                    layout.fitHomeWindow = false
-                    redraw()
-                }
-                "Fit window to source" -> {
-                    if (spatial) {
-                        val plane = layout[index]
-                        val fitted = pictureRatio(index)?.let { Aspect.fitWindow(plane.size, it) }
-                        if (fitted == null) {
-                            dialogs.message("Fit window to source", "Connect a live input with an aspect ratio that fits the panel limits.")
-                            return@picker
-                        }
-                        layout.update(plane.copy(size = fitted))
-                    } else layout.fitHomeWindow = true
-                    redraw()
-                }
-                "Arrange in a row" -> { layout.arrange(Arrangement.ROW); redraw() }
-                "Arrange in a stack" -> { layout.arrange(Arrangement.STACK); redraw() }
-                "Recenter" -> if (external.isPresenting) recenterExternal() else xr?.recenter()
             }
         }
+        if (spatial || external.isPresenting) {
+            dialogs.section(pane, getString(R.string.workspace_display_settings))
+            if (spatial) {
+                option("Arrange in a row") { layout.arrange(Arrangement.ROW); redraw() }
+                option("Arrange in a stack") { layout.arrange(Arrangement.STACK); redraw() }
+                option("Recenter") { if (external.isPresenting) recenterExternal() else xr?.recenter() }
+            }
+            if (external.isPresenting) option(GlassesDisplaySettings.TITLE) { glassesSettings.show() }
+        }
+        dialog = dialogs.panel(getString(R.string.display_settings), pane, onBack = chrome::showMenu)
     }
 
     private fun editPlane(index: Int) {
@@ -1108,16 +1164,35 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    private fun showPictureClarity(index: Int) {
+        val pane = dialogs.body()
+        val levels = pictureClarityLevels
+        lateinit var sharpness: SeekBar
+        lateinit var shadowContrast: SeekBar
+        dialogs.toggle(pane, getString(R.string.picture_clarity), pictureClarityEnabled) { enabled ->
+            pictureClarityEnabled = enabled
+            sharpness.isEnabled = enabled
+            shadowContrast.isEnabled = enabled
+            redraw()
+        }
+        dialogs.note(pane, getString(R.string.picture_clarity_description))
+        sharpness = dialogs.percentageSlider(pane, getString(R.string.picture_sharpness), levels.sharpness, large = true) { value ->
+            viewerPreferences.edit { putInt("picture_sharpness", value) }
+            redraw()
+        }.apply { isEnabled = pictureClarityEnabled }
+        shadowContrast = dialogs.percentageSlider(pane, getString(R.string.picture_shadow_contrast), levels.shadowContrast, large = true) { value ->
+            viewerPreferences.edit { putInt("picture_shadow_contrast", value) }
+            redraw()
+        }.apply { isEnabled = pictureClarityEnabled }
+        dialogs.panel(getString(R.string.picture_clarity), pane, onBack = { layoutMenu(index) })
+    }
+
     private fun showSettings() {
         val pane = dialogs.body()
         lateinit var dialog: AlertDialog
         dialogs.action(pane, getString(R.string.help)) {
             dialog.dismiss()
             dialogs.help(::showSettings)
-        }
-        if (external.isPresenting) dialogs.action(pane, GlassesDisplaySettings.TITLE) {
-            dialog.dismiss()
-            glassesSettings.show()
         }
         dialogs.toggle(pane, getString(R.string.mix_with_other_apps), audio.mixWithOtherApps) { enabled ->
             viewerPreferences.edit().putBoolean("mix_with_other_apps", enabled).apply()

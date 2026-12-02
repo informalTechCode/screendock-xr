@@ -64,8 +64,8 @@ internal class ViewerControls(private val context: Context, private var preview:
     }
     val connect = style.action("Select input", true).apply { icon(R.drawable.qv_input) }
     val stop = style.action("Stop").apply { icon(R.drawable.qv_stop) }
-    val modes = menuAction("Video mode", R.drawable.qv_modes)
-    val layout = menuAction("Display settings", R.drawable.qv_settings)
+    val modes = menuAction(context.getString(R.string.capture_format_resolution), R.drawable.qv_modes)
+    val layout = menuAction(context.getString(R.string.display_settings), R.drawable.qv_settings)
     val audio = menuAction("Audio source · Display 1", R.drawable.qv_audio)
     val tile = menuAction("Tile feeds", R.drawable.qv_tiles, opensPanel = false)
     val workspace = menuAction("Open external workspace", R.drawable.qv_workspace)

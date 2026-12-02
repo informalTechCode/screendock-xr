@@ -36,7 +36,7 @@ Use a USB Video Class (UVC) capture card with an HDMI input and a USB data conne
 1. Open the viewer and keep it focused. It waits for the list of detected cards to stay the same for about 1.5 seconds, giving cards on a hub time to appear. A new viewer session tries the only detected card in **Display 1**, or in the first configured display if you removed Display 1. This also works when you plug in the first card after opening the viewer.
 2. If several cards are available, ScreenDock XR asks which one to use. To choose later, cancel and tap **Select input** on the empty display. You can leave the picker open while you connect a card. A busy card shows which display or viewer is using it. To move that card, open **Controls** on its current display and choose **Stop**. Two display slots are available initially. Attach and assign identical cards one at a time if you need to tell them apart.
 3. Approve Camera if Android requests it. Android uses that permission for external USB video. Approve the separate USB access prompt for the card if it appears. An existing USB grant can skip the second prompt.
-4. Wait for the first complete frame. **Automatic** selects the highest resolution the card advertises at 30 fps, including 29.97 fps. If the card has no 30 fps mode, Automatic selects another advertised rate. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. [Video mode selection](capture-compatibility.md)
+4. Wait for the first complete frame. **Automatic** prefers YUY2 and chooses its highest resolution at 30 or 29.97 fps when available. For manual control, open **Controls → Capture format & resolution**, choose **YUY2** or **MJPEG**, select a resolution and then a frame rate. The resolution label shows both **grid** and **picture** ratios when the capture card reports different shapes. If text is clearer at a resolution available only under MJPEG, select it there. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
 5. Choose **Done** to close the menu. Tap anywhere in the live preview to get back to Controls. The Android Menu key also opens it on devices that expose one.
 
 <a href="screenshots/connect-input.png"><img src="screenshots/connect-input.png" alt="Display 1 waiting for a capture card, with Select input above Controls." width="320"></a>
@@ -48,21 +48,23 @@ The **Capture input** section in Controls shows **Receiving video** when a live 
 
 If a portrait monitor appears sideways, select its display in **Controls → Display settings → Rotate picture**. Choose **90° clockwise** or **90° counterclockwise** to turn the picture upright. Each display remembers its rotation.
 
+**Controls → Display settings** shows the selected display’s picture and capture options under its name. **All feeds in this viewer → Picture clarity** contains **Sharpness** for text and edges and **Shadow contrast** for deeper near-black tones. Both start at 60% when you first turn on Picture clarity. Adjustments apply immediately, and each viewer remembers its own values. When a workspace is open, its controls have a separate section.
+
 When the device locks or Android backgrounds the viewer, capture pauses. Unlock and return to the viewer with the cards still connected. Each display reopens its previous card and uses the same video mode when available. In Full Space, the panels return at their saved positions and sizes relative to the workspace. On a phone, the external workspace reopens when Android makes the same secure display available. If you stopped an input, reconnected its card, or lost USB access, use **Select input** to start it again.
 
 ## Find help and check a live input
 
-Open **Controls → Settings → Help** for an offline guide to workspace shortcuts. In the regular viewer, Android **Back** takes you from Help to Settings and from Settings to Controls. In Full Space, tap a picture for display settings, hold for Quick Settings and double-tap to enlarge or restore it. Grab the handle to move a panel or drag the border to resize. **Recenter** arranges the panels ahead of you. **Done** dismisses settings. **Back** returns to Home Space. On devices with a Menu key, press it to open Controls.
+Open **Controls → Application settings → Help** for an offline guide to workspace shortcuts. In the regular viewer, Android **Back** takes you from Help to Application settings and then to Controls. In Full Space, tap a picture for display settings, hold for Quick Settings and double-tap to enlarge or restore it. Grab the handle to move a panel or drag the border to resize. **Recenter** arranges the panels ahead of you. **Done** dismisses settings. **Back** returns to Home Space. On devices with a Menu key, press it to open Controls.
 
-For a stalled or silent input, select its display tab, open **Controls → Settings**, turn on **Developer tools** and choose **Check input**. Developer tools starts off and the viewer remembers your choice. ScreenDock XR and Companion each have their own setting. The panel follows the card from USB discovery and permission through the first frame. Compare the negotiated mode’s nominal rate with the measured **incoming** and **decoded** rates. Incoming counts complete frames from the card. Decoded counts frames the viewer prepared for display. Give the counters a moment to sample after changing sources.
+For a stalled or silent input, select its display tab, open **Controls → Application settings**, turn on **Developer tools** and choose **Check input**. Developer tools starts off and the viewer remembers your choice. ScreenDock XR and Companion each have their own setting. The panel follows the card from USB discovery and permission through the first frame. Compare the negotiated mode’s nominal rate with the measured **incoming** and **decoded** rates. Incoming counts complete frames from the card. Decoded counts frames the viewer prepared for display. Give the counters a moment to sample after changing sources.
 
-**Capture statistics** in the same Settings panel shows frame counts, clock drift and buffer use. Settings also offers **Favor text clarity in automatic video mode** and **Allow a small audio alignment buffer** while Developer tools is on.
+**Controls → Capture input** shows the selected display’s active format, resolution, negotiated frame rate and known USB link speed. For measured frame rates, use **Check input**. **Capture statistics** in Application settings shows frame counts, clock drift and buffer use. Application settings also offers **Favor text clarity in automatic video mode** and **Allow a small audio alignment buffer** while Developer tools is on.
 
 If a dongle struggles with a video mode, review the suggested format and frame rate, then choose **Try lower-bandwidth mode**. ScreenDock XR estimates demand from the modes the card advertises and favors keeping motion smooth. Trying the suggestion reopens that display. Use **Restore previous mode** to undo a successful trial. A failed start or a trial that never supplies a decoded frame triggers one rollback attempt. [Dongle troubleshooting](usb-connections.md#when-a-card-is-missing-through-a-dongle)
 
 ## Record a feed
 
-Open **Controls → Settings**, turn on **Developer tools**, then enable **Allow screen recording**. Return to the picture and start Android’s screen recorder. For a multi-window demo, enable the switch in each viewer you want to include. The recorder captures the display it is recording. A phone showing the workspace trackpad records that trackpad.
+Open **Controls → Application settings**, turn on **Developer tools**, then enable **Allow screen recording**. Return to the picture and start Android’s screen recorder. For a multi-window demo, enable the switch in each viewer you want to include. The recorder captures the display it is recording. A phone showing the workspace trackpad records that trackpad.
 
 <a href="screenshots/recording-settings.png"><img src="screenshots/recording-settings.png" alt="Android emulator Settings panel with Developer tools enabled and Allow screen recording switched on under Screen capture." width="396"></a>
 
@@ -85,7 +87,7 @@ To bring those feeds into one workspace, choose **Controls → Enter workspace**
 ## Save and restore a setup
 
 1. Choose **Display settings → Name input** for each display and enter a recognizable name, such as *Laptop* or *Console*. Set its video mode, picture framing, rotation and brightness. For Full Space, place each panel at its intended position and size.
-2. In **Controls → Setups**, choose **Save this viewer** and name the setup. With Primary and the original Companion visible in Aura Home Space, choose **Save Primary and Companion** to save those two windows as a pair. ScreenDock XR stores the pair. Either participant can restore it. Use **Save this viewer** in Companion 2 for its own layout. The pair remembers the audio source or **Muted** for each viewer independently.
+2. In **Controls → Setups**, choose **Save this viewer** for one viewer. With the viewers visible in Aura Home Space, choose **Save Primary and Companion**, **Save Primary and Companion 2**, or **Save all three viewers**. Primary stores shared setups and any viewer in the setup can restore it. A shared setup remembers each viewer’s audio source or **Muted** selection.
 3. Load a setup and review the assignments before applying it. Plug in any missing card and resolve ambiguous matches in the picker. Identical cards may need manual identification after a reconnect. Android can ask for permission again. Full Space positions are relative to the workspace origin. Android manages Home Space window positions.
 4. Use the setup menu to rename or delete a saved entry. Updating a viewer from an older build preserves its current layout. Displays start at 100% picture brightness.
 
@@ -98,7 +100,7 @@ With the phone in display-only mode, the layout stays fixed in your view as you 
 
 ### Adjust the glasses display from your phone
 
-With the external workspace open, choose **Controls → Settings → Glasses display settings**. The same panel is available under **Glasses controls**.
+With the external workspace open, choose **Controls → Display settings → Glasses display settings**. The same panel is available under **Glasses controls**.
 
 - **Workspace brightness** dims all video feeds together from 100% down to 10%. It combines with each feed’s **Picture brightness**. The next workspace opens at 100%.
 - **Refresh rate** lists the timings Android offers at the current resolution. Choose a rate or **Automatic**. The panel shows the requested rate alongside the active output resolution and rate. A 60 fps capture still supplies at most 60 distinct pictures per second when the glasses run at 120 Hz.

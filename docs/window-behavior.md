@@ -4,7 +4,7 @@
 
 Tap the live picture to open the Controls menu on Android or in Home Space. A brief hint appears the first time you see a live picture in each viewer. The screen shows a **Controls** button when there is no live picture. In a spatial workspace the separate controller has a **Controls** button, and the floating video panels show only their picture.
 
-Open **Controls → Settings → Help** for the offline shortcut guide, including panel gestures, recentering, the Menu key and how to leave Full Space.
+Open **Controls → Application settings → Help** for the offline shortcut guide, including panel gestures, recentering, the Menu key and how to leave Full Space.
 
 In Android XR Home Space, **Enter workspace** is the first action in Controls when two or more USB capture inputs are detected. The cards can be unassigned. With one or zero inputs, the action appears in the Workspace section.
 
@@ -16,7 +16,7 @@ Resize the Tile feeds window to give the pictures more space. Two widescreen inp
 
 In Android XR Full Space, point at a feed’s move handle, hold the pinch, move the window and release. Drag its resize border and release to apply the outlined size. Each feed keeps its own position and size. **Lock aspect when resizing** keeps the panel’s proportions during a grab. Resizing an enlarged feed sets its new regular size. [Android XR move and resize controls](https://developer.android.com/develop/xr/jetpack-xr-sdk/work-with-entities#use_movablecomponent_to_make_an_entity_user-movable)
 
-On the picture itself, click or pinch once to open that display’s settings. Press and hold for **Brightness**, **Aspect ratio**, **Rotate picture**, and **Resolution**. Quick Settings opens just in front of the spot you press and scales to the video window, with a minimum size for small or portrait displays. Its controls keep the same width as you move through the menu. Closing it returns the controller to its previous position and size. Keyboard and accessibility actions open settings at the center of the display. Double-click to enlarge the display, then double-click again to restore its saved size. **Resolution** opens the same automatic and manual choices as **Controls → Video mode**. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
+On the picture itself, click or pinch once to open that display’s settings. Press and hold for **Brightness**, **Aspect ratio**, **Rotate picture**, and **Capture format & resolution**. Quick Settings opens just in front of the spot you press and scales to the video window, with a minimum size for small or portrait displays. Its controls keep the same width as you move through the menu. Closing it returns the controller to its previous position and size. Keyboard and accessibility actions open settings at the center of the display. Double-click to enlarge the display, then double-click again to restore its saved size. **Capture format & resolution** opens the same picker as Controls. Choose the USB format, resolution and frame rate. The resolution label shows separate grid and picture ratios when the card reports a picture shape that differs from its pixel dimensions. Use **Aspect ratio** to crop the displayed picture while keeping the capture mode. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
 
 The Full Space controller has its own move and resize handles. Resizing it enlarges its text, buttons and settings dialogs together. **Back** returns to Home Space even with settings open. **Done** closes settings and keeps the workspace open.
 

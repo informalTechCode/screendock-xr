@@ -29,6 +29,7 @@ import android.widget.Button
 import android.widget.CompoundButton
 import android.widget.RadioButton
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.FloatSize3d
@@ -55,6 +56,7 @@ import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.render.CameraView
 import io.github.informaltechcode.quietview.render.FrameAccess
 import io.github.informaltechcode.quietview.render.PanelHandle
+import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderFrame
 import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.RenderSource
@@ -105,6 +107,7 @@ class ViewerInstrumentation : Instrumentation() {
                 checkScreenRecording()
             })
         } else if (selectedCase == null) {
+            checks.add("peerRestoreCancellation" to ::checkPeerRestoreCancellation)
             checks.add("viewerLaunchAndFiveDisplayControls" to ::controller)
             checks.add("developerToolsAndHelp" to ::developerToolsAndHelp)
             checks.add("fiveTexturesAndStereo" to ::compositor)
@@ -273,11 +276,12 @@ class ViewerInstrumentation : Instrumentation() {
         try {
             mainCall {
                 val mode = intArrayOf(VideoFormat.MJPEG.ordinal, 1920, 1080, 333_333)
+                val widescreen = mode + (4f / 3f).toBits()
                 val state = Bundle()
                 for (slot in listOf(1, 3)) state.putBundle(slot.toString(), Bundle().apply {
                     putString("attachment", "missing-test-attachment/$slot")
-                    putIntArray("mode", mode)
-                    if (slot == 3) putIntArray("preference", mode)
+                    putIntArray("mode", if (slot == 1) mode else widescreen)
+                    if (slot == 3) putIntArray("preference", widescreen)
                 })
                 controller.restoreState(state)
                 controller.hide()
@@ -286,8 +290,8 @@ class ViewerInstrumentation : Instrumentation() {
                 for (slot in listOf(1, 3)) {
                     val row = checkNotNull(paused.getBundle(slot.toString()))
                     check(row.getString("attachment") == "missing-test-attachment/$slot")
-                    check(row.getIntArray("mode").contentEquals(mode))
-                    check(if (slot == 1) !row.containsKey("preference") else row.getIntArray("preference").contentEquals(mode))
+                    check(row.getIntArray("mode").contentEquals(if (slot == 1) mode else widescreen))
+                    check(if (slot == 1) !row.containsKey("preference") else row.getIntArray("preference").contentEquals(widescreen))
                     check(controller.slots[slot].status == InputStatus.PAUSED && controller.source(slot) == null)
                 }
                 // A stopped slot must stay empty. An absent attachment must not be replaced with another card.
@@ -406,10 +410,15 @@ class ViewerInstrumentation : Instrumentation() {
         val preferences = activity.getPreferences(0)
         val previous = preferences.all["developer_tools"] as? Boolean
         val previousMix = preferences.all["mix_with_other_apps"] as? Boolean
+        val previousPictureClarity = preferences.all["picture_clarity"] as? Boolean
+        val clarityKeys = listOf("picture_sharpness", "picture_shadow_contrast")
+        val previousClarityLevels = clarityKeys.associateWith { preferences.all[it] as? Int }
         val mix = "Mix with other apps"
+        val pictureClarity = "Picture clarity"
         val clarity = "Favor text clarity in automatic video mode"
         val advanced = listOf("Check input", "Capture statistics", clarity, "Allow a small audio alignment buffer")
         fun tap(label: String) {
+            await { WindowInspector.getGlobalWindowViews().any { it.isShown && find(it, label) != null } }
             mainCall {
                 val action = checkNotNull(find(actionWindow(activity, label), label))
                 check(action.isEnabled) { "Disabled action: $label" }
@@ -417,7 +426,33 @@ class ViewerInstrumentation : Instrumentation() {
             }
             waitForIdleSync()
         }
-        fun openSettings() { tap("Controls"); tap("Settings") }
+        fun openSettings() { tap("Controls"); tap("Application settings") }
+        fun openPictureClarity() {
+            tap("Controls")
+            tap("Display settings")
+            mainCall {
+                val panel = actionWindow(activity, pictureClarity)
+                val labels = views(panel).filterIsInstance<TextView>().map { it.text.toString() }
+                check(labels.any { it.startsWith("SELECTED DISPLAY · ") } && "ALL FEEDS IN THIS VIEWER" in labels)
+                check(find(panel, "Capture format & resolution") != null)
+            }
+            tap(pictureClarity)
+        }
+        fun claritySliders() = views(actionWindow(activity, pictureClarity)).filterIsInstance<SeekBar>().associateBy {
+            it.contentDescription.toString()
+        }
+        fun verifyClarity(enabled: Boolean, sharpness: Int, shadowContrast: Int) = mainCall {
+            val panel = actionWindow(activity, pictureClarity)
+            check((find(panel, pictureClarity) as CompoundButton).isChecked == enabled)
+            val sliders = claritySliders()
+            check(sliders.values.all { it.isEnabled == enabled })
+            check(sliders.values.all { slider ->
+                val density = slider.resources.displayMetrics.density
+                slider.height >= (88 * density).toInt() && slider.thumb.intrinsicWidth >= (32 * density).toInt()
+            })
+            check(sliders.getValue("Sharpness").progress == sharpness)
+            check(sliders.getValue("Shadow contrast").progress == shadowContrast)
+        }
         fun verifyMix(expected: Boolean) = mainCall {
             val toggle = find(actionWindow(activity, mix), mix) as CompoundButton
             check(toggle.isChecked == expected && (field(activity, "audio") as AudioPlayback).mixWithOtherApps == expected) {
@@ -428,13 +463,28 @@ class ViewerInstrumentation : Instrumentation() {
             val panel = actionWindow(activity, "Developer tools")
             check((find(panel, "Developer tools") as CompoundButton).isChecked == enabled)
             check(find(panel, "Help") != null)
+            check(find(panel, pictureClarity) == null)
             check(advanced.all { (find(panel, it) != null) == enabled }) { "Incorrect developer tools visibility" }
         }
         try {
             runOnMainSync { activity.finish() }
             waitForIdleSync()
-            check(preferences.edit().remove("developer_tools").remove("mix_with_other_apps").commit())
+            val editor = preferences.edit().remove("developer_tools").remove("mix_with_other_apps").remove("picture_clarity")
+            clarityKeys.forEach { editor.remove(it) }
+            check(editor.commit())
             activity = launch()
+            openPictureClarity()
+            verifyClarity(false, 60, 60)
+            tap(pictureClarity)
+            verifyClarity(true, 60, 60)
+            mainCall {
+                claritySliders().getValue("Sharpness").progress = 90
+                claritySliders().getValue("Shadow contrast").progress = 25
+            }
+            tap(pictureClarity)
+            verifyClarity(false, 90, 25)
+            tap(pictureClarity)
+            tap("Done")
             openSettings()
             verify(false)
             verifyMix(true)
@@ -442,10 +492,10 @@ class ViewerInstrumentation : Instrumentation() {
             verifyMix(false)
             tap("Help")
             mainCall {
-                val help = actionWindow(activity, "Back to Settings")
+                val help = actionWindow(activity, "Back to Application settings")
                 check(views(help).filterIsInstance<TextView>().any { it.text.toString() == "FULL SPACE SHORTCUTS" })
             }
-            tap("Back to Settings")
+            tap("Back to Application settings")
             verify(false)
             tap("Help")
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -453,7 +503,7 @@ class ViewerInstrumentation : Instrumentation() {
             verify(false)
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitForIdleSync()
-            tap("Settings")
+            tap("Application settings")
             tap("Developer tools")
             verify(true)
             mainCall {
@@ -471,6 +521,9 @@ class ViewerInstrumentation : Instrumentation() {
             runOnMainSync { activity.finish() }
             waitForIdleSync()
             activity = launch()
+            openPictureClarity()
+            verifyClarity(true, 90, 25)
+            tap("Done")
             openSettings()
             verify(true)
             verifyMix(false)
@@ -487,6 +540,10 @@ class ViewerInstrumentation : Instrumentation() {
             val editor = preferences.edit()
             if (previous == null) editor.remove("developer_tools") else editor.putBoolean("developer_tools", previous)
             if (previousMix == null) editor.remove("mix_with_other_apps") else editor.putBoolean("mix_with_other_apps", previousMix)
+            if (previousPictureClarity == null) editor.remove("picture_clarity") else editor.putBoolean("picture_clarity", previousPictureClarity)
+            previousClarityLevels.forEach { (key, previousLevel) ->
+                if (previousLevel == null) editor.remove(key) else editor.putInt(key, previousLevel)
+            }
             editor.commit()
         }
     }
@@ -780,7 +837,7 @@ class ViewerInstrumentation : Instrumentation() {
         val settings = "Help"
         await { WindowInspector.getGlobalWindowViews().any { it.isShown && find(it, settings) != null } }
         runOnMainSync { check(checkNotNull(find(actionWindow(activity, settings), settings)).performClick()) }
-        val label = "Back to Settings"
+        val label = "Back to Application settings"
         await { WindowInspector.getGlobalWindowViews().any { it.hasWindowFocus() && find(it, label) != null } }
         pressBackToHome()
         runOnMainSync {
@@ -970,6 +1027,7 @@ class ViewerInstrumentation : Instrumentation() {
                 val gray = pixel(coordinates[0])
                 check(listOf(Color.red(gray), Color.green(gray), Color.blue(gray)).all { it in 126..129 })
                 check(pixel(coordinates[1]) == colors[1])
+                checkPictureClarity(renderer, sources)
                 sources[0] = regular
                 check(renderer.ready())
                 val center = RenderScene(listOf(Plane(1)), spatial = true)
@@ -1039,6 +1097,60 @@ class ViewerInstrumentation : Instrumentation() {
             EGL14.eglDestroySurface(display, surface)
             EGL14.eglDestroyContext(display, context)
             EGL14.eglTerminate(display)
+        }
+    }
+
+    private fun checkPictureClarity(renderer: SceneRenderer, sources: Array<RenderSource>) {
+        fun shade(x: Int) = when {
+            x < 8 -> 0
+            x < 24 -> 12
+            x < 40 -> 96
+            else -> 160
+        }
+
+        val image = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        val packed = ByteBuffer.allocateDirect(64 * 32 * 2)
+        fun limited(x: Int) = (16 + (shade(x) * 219 + 127) / 255).toByte()
+        for (y in 0 until 32) {
+            for (x in 0 until 64 step 2) packed.put(limited(x)).put(128.toByte()).put(limited(x + 1)).put(128.toByte())
+            for (x in 0 until 64) image.setPixel(x, y, Color.rgb(shade(x), shade(x), shade(x)))
+        }
+        packed.flip()
+        try {
+            for (usePacked in listOf(false, true)) {
+                sources[0] = RenderSource {
+                    object : RenderFrame {
+                        override val width = 64
+                        override val height = 32
+                        override val sequence = 1L
+                        override val receivedNanos = System.nanoTime()
+                        override val bitmap = image.takeUnless { usePacked }
+                        override val yuy2 get() = if (usePacked) packed.asReadOnlyBuffer() else null
+                        override fun close() = Unit
+                    }
+                }
+                val scene = RenderScene(listOf(Plane(0)))
+                fun read(clarity: PictureClarity?): List<Int> {
+                    check(renderer.ready() && renderer.draw(scene.copy(pictureClarity = clarity), 64, 32, CameraView()))
+                    return listOf(3, 15, 32, 39, 40).map { Color.red(pixel(it to 16)) }
+                }
+                val before = read(null)
+                val after = read(PictureClarity())
+                check(after[0] == 0 && after[1] in 1 until before[1] && after[2] == before[2] &&
+                    before[3] - after[3] in 8..13 && after[4] - before[4] in 8..13) {
+                    "Unexpected picture clarity response for packed=$usePacked: $before → $after"
+                }
+                val edges = read(PictureClarity(sharpness = 100, shadowContrast = 0))
+                check(edges.take(3) == before.take(3) && before[3] - edges[3] in 20..28 && edges[4] - before[4] in 20..28) {
+                    "Unexpected maximum sharpness for packed=$usePacked: $before → $edges"
+                }
+                val shadows = read(PictureClarity(sharpness = 0, shadowContrast = 100))
+                check(shadows[0] == 0 && shadows[1] in 1 until after[1] && shadows.drop(2) == before.drop(2))
+                check(read(PictureClarity(sharpness = 0, shadowContrast = 0)) == before)
+                check(read(null) == before)
+            }
+        } finally {
+            image.recycle()
         }
     }
 
