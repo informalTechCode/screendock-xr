@@ -16,7 +16,7 @@ Resize the Tile feeds window to give the pictures more space. Two widescreen inp
 
 In Android XR Full Space, point at a feed’s move handle, hold the pinch, move the window and release. Drag its resize border and release to apply the outlined size. Each feed keeps its own position and size. **Lock aspect when resizing** keeps the panel’s proportions during a grab. Resizing an enlarged feed sets its new regular size. [Android XR move and resize controls](https://developer.android.com/develop/xr/jetpack-xr-sdk/work-with-entities#use_movablecomponent_to_make_an_entity_user-movable)
 
-On the picture itself, click or pinch once to open that display’s settings. Press and hold for **Brightness**, **Aspect ratio**, and **Resolution**. Quick Settings opens just in front of the spot you press and scales to the video window, with a minimum size for small or portrait displays. Its controls keep the same width as you move through the menu. Closing it returns the controller to its previous position and size. Keyboard and accessibility actions open settings at the center of the display. Double-click to enlarge the display, then double-click again to restore its saved size. **Resolution** opens the same automatic and manual choices as **Controls → Video mode**. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
+On the picture itself, click or pinch once to open that display’s settings. Press and hold for **Brightness**, **Aspect ratio**, **Rotate picture**, and **Resolution**. Quick Settings opens just in front of the spot you press and scales to the video window, with a minimum size for small or portrait displays. Its controls keep the same width as you move through the menu. Closing it returns the controller to its previous position and size. Keyboard and accessibility actions open settings at the center of the display. Double-click to enlarge the display, then double-click again to restore its saved size. **Resolution** opens the same automatic and manual choices as **Controls → Video mode**. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
 
 The Full Space controller has its own move and resize handles. Resizing it enlarges its text, buttons and settings dialogs together. **Back** returns to Home Space even with settings open. **Done** closes settings and keeps the workspace open.
 
@@ -34,7 +34,9 @@ By default, each display centers the full source and preserves its proportions. 
 
 When a phone sends an upright image centered inside a wide HDMI frame, open **Display settings → Picture framing** on its display. **Portrait crop · flip aspect ratio** keeps the center of the frame and flips its proportions (16:9 becomes 9:16). **Tall phone crop · 9:20** trims the sides further on a typical 16:9 capture. Both keep the phone image upright. Choose **Full frame** to see the edges again. The crop also applies in Tile feeds.
 
-Each viewer saves panel positions, sizes, angles, aspect locks, picture framing and slot membership. Positions are relative to the workspace origin, so an app restart may place the group at a different physical location.
+If the picture itself is sideways, open **Display settings → Rotate picture** and choose **90° clockwise** or **90° counterclockwise**. Use **180°** for an upside-down picture. Rotation applies before framing, so a full frame that becomes portrait after rotation stays uncropped. Choose **0° · Original** to reset the rotation.
+
+Each viewer saves panel positions, sizes, angles, aspect locks, picture framing, picture rotation and slot membership. Positions are relative to the workspace origin, so an app restart may place the group at a different physical location.
 
 ## Android XR Home Space and Full Space
 

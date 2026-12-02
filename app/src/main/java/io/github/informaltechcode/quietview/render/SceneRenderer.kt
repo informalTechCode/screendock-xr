@@ -276,7 +276,7 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
             val row = index / columns
             val cellHeight = (row + 1) * height / rows - row * height / rows
             val plane = planes[index]
-            val aspect = Aspect.displayRatio(feeds[plane.slot].aspect, plane.framing).toDouble()
+            val aspect = plane.pictureRatio(feeds[plane.slot].aspect).toDouble()
             val pictureWidth = min(cellWidth, cellHeight * aspect)
             area += pictureWidth * (pictureWidth / aspect)
         }
@@ -327,14 +327,14 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
 
     private fun picture(plane: Plane, aspect: Float, matrix: FloatArray) {
         val t = feeds[plane.slot]
-        val displayRatio = Aspect.displayRatio(t.aspect, plane.framing)
+        val displayRatio = plane.pictureRatio(t.aspect)
         glBindTexture(GL_TEXTURE_2D, textures[plane.slot])
         glUniform1f(brightnessLocation, plane.brightness.coerceIn(10, 100) / 100f)
         glUniformMatrix4fv(matrixLocation, 1, false, matrix, 0)
         glUniform2f(fitLocation, min(1f, displayRatio / aspect), min(1f, aspect / displayRatio))
-        glUniform1f(cropWidthLocation, displayRatio / t.aspect)
+        glUniform1f(cropWidthLocation, displayRatio / plane.pictureRotation.orient(t.aspect))
         glUniform1i(kindLocation, if (t.valid) t.kind else 0)
-        glUniform1i(rotationLocation, t.rotation)
+        glUniform1i(rotationLocation, (t.rotation + plane.pictureRotation.clockwiseDegrees / 90) % 4)
         glUniform2i(dimensionsLocation, t.width, t.height)
         glUniform1i(rangeLocation, if (t.fullRange) 1 else 0)
         glUniform1i(matrix709Location, if (t.bt709) 1 else 0)

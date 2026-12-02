@@ -6,6 +6,7 @@ import io.github.informaltechcode.quietview.capture.ModePreference
 import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.geometry.PictureFraming
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import org.json.JSONArray
@@ -23,6 +24,7 @@ internal data class ViewerSetup(val inputs: List<SavedInput>, val audioSlot: Int
             put("name", p.label)
             put("brightness", p.brightness)
             put("framing", p.framing.name)
+            put("pictureRotation", p.pictureRotation.clockwiseDegrees)
             put("geometry", JSONArray(listOf(p.x, p.y, p.depth, p.yaw, p.size.width, p.size.height)))
             put("lock", p.locked)
             card?.let { put("card", JSONArray(listOf(it.vendor, it.product, it.title, it.ambiguous))) }
@@ -42,7 +44,8 @@ internal data class ViewerSetup(val inputs: List<SavedInput>, val audioSlot: Int
                 val plane = Plane(slot, coordinate(0), coordinate(1), coordinate(2), coordinate(3),
                     Size(coordinate(4), coordinate(5)), row.getBoolean("lock"),
                     brightness = row.getInt("brightness").coerceIn(10, 100), label = cleanName(row.optString("name")),
-                    framing = PictureFraming.fromStored(row.optString("framing"))).bounded()
+                    framing = PictureFraming.fromStored(row.optString("framing")),
+                    pictureRotation = PictureRotation.fromStored(row.optInt("pictureRotation"))).bounded()
                 val card = row.optJSONArray("card")?.let {
                     CardModel(it.getInt(0), it.getInt(1), cleanName(it.getString(2)), it.getBoolean(3))
                 }

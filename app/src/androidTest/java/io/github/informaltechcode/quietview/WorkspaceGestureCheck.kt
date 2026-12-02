@@ -141,7 +141,7 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
             check(abs(actual - expected) < .035f) { "Display ${index + 1} expected ${expected}m Quick Settings, got ${actual}m" }
             val metrics = menu.resources.displayMetrics
             val minText = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f, metrics)
-            for (label in listOf("Brightness", "Aspect ratio", "Resolution")) {
+            for (label in listOf("Brightness", "Aspect ratio", "Rotate picture", "Resolution")) {
                 val button = checkNotNull(find(menu, label))
                 check(button.textSize >= minText - 1f && button.height >= 68f * metrics.density - 1f) {
                     "$label was ${button.textSize}px type in a ${button.height}px row"

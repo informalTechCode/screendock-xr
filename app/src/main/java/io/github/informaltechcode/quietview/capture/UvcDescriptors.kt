@@ -260,17 +260,16 @@ internal object UvcDescriptors {
         severeThermalPressure: Boolean = false,
         preferText: Boolean = false,
     ): VideoMode? {
-        if (!severeThermalPressure) {
-            val fullHd = modes.asSequence()
-                .filter { it.width == 1920 && it.height == 1080 && nominalCaptureRate(it.interval100ns) == 30 }
-                .minWithOrNull(compareBy({ it.format != VideoFormat.MJPEG }, { abs(30.0 - it.frameRate) }))
-            if (fullHd != null) return fullHd
-            if (preferText) {
-                val textMode = modes.asSequence()
-                    .filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
-                    .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
-                if (textMode != null) return textMode
-            }
+        val highestAtThirty = captureResolutions(modes, current = null).firstNotNullOfOrNull { resolution ->
+            resolution.rates.firstOrNull { it.fps == 30 }?.mode
+        }
+        if (highestAtThirty != null) return highestAtThirty
+
+        if (preferText && !severeThermalPressure) {
+            val textMode = modes.asSequence()
+                .filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
+                .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
+            if (textMode != null) return textMode
         }
         val reduced = severeThermalPressure || simultaneousInputs >= 3
         val maxWidth = if (reduced) 1280 else 1920

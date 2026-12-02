@@ -36,7 +36,7 @@ Use a USB Video Class (UVC) capture card with an HDMI input and a USB data conne
 1. Open the viewer and keep it focused. It waits for the list of detected cards to stay the same for about 1.5 seconds, giving cards on a hub time to appear. A new viewer session tries the only detected card in **Display 1**, or in the first configured display if you removed Display 1. This also works when you plug in the first card after opening the viewer.
 2. If several cards are available, ScreenDock XR asks which one to use. To choose later, cancel and tap **Select input** on the empty display. You can leave the picker open while you connect a card. A busy card shows which display or viewer is using it. To move that card, open **Controls** on its current display and choose **Stop**. Two display slots are available initially. Attach and assign identical cards one at a time if you need to tell them apart.
 3. Approve Camera if Android requests it. Android uses that permission for external USB video. Approve the separate USB access prompt for the card if it appears. An existing USB grant can skip the second prompt.
-4. Wait for the first complete frame. The viewer uses **Automatic · balanced** for a new input and prefers 1920 × 1080 at 30 fps when available. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. Automatic can use other advertised rates. [Video mode selection](capture-compatibility.md)
+4. Wait for the first complete frame. **Automatic** selects the highest resolution the card advertises at 30 fps, including 29.97 fps. If the card has no 30 fps mode, Automatic selects another advertised rate. To choose manually, open **Controls → Video mode**, select a resolution and, if the card offers both, choose 30 or 60 fps. [Video mode selection](capture-compatibility.md)
 5. Choose **Done** to close the menu. Tap anywhere in the live preview to get back to Controls. The Android Menu key also opens it on devices that expose one.
 
 <a href="screenshots/connect-input.png"><img src="screenshots/connect-input.png" alt="Display 1 waiting for a capture card, with Select input above Controls." width="320"></a>
@@ -45,6 +45,8 @@ Use a USB Video Class (UVC) capture card with an HDMI input and a USB data conne
 *Android 14 emulator with simulated USB host support and two example cards. Choose **HDMI Capture** for Display 1. **USB Video** is already in use by Display 2.*
 
 The **Capture input** section in Controls shows **Receiving video** when a live feed is ready. With Developer tools enabled, it shows the active format, dimensions, nominal frame rate and USB speed. Choose **Stop** to close a source while keeping the display slot. To remove the slot, open **Display settings**, choose **Remove** followed by the display’s name, then confirm **Remove display**.
+
+If a portrait monitor appears sideways, select its display in **Controls → Display settings → Rotate picture**. Choose **90° clockwise** or **90° counterclockwise** to turn the picture upright. Each display remembers its rotation.
 
 When the device locks or Android backgrounds the viewer, capture pauses. Unlock and return to the viewer with the cards still connected. Each display reopens its previous card and uses the same video mode when available. In Full Space, the panels return at their saved positions and sizes relative to the workspace. On a phone, the external workspace reopens when Android makes the same secure display available. If you stopped an input, reconnected its card, or lost USB access, use **Select input** to start it again.
 
@@ -82,7 +84,7 @@ To bring those feeds into one workspace, choose **Controls → Enter workspace**
 
 ## Save and restore a setup
 
-1. Choose **Display settings → Name input** for each display and enter a recognizable name, such as *Laptop* or *Console*. Set its video mode, picture framing and brightness. For Full Space, place each panel at its intended position and size.
+1. Choose **Display settings → Name input** for each display and enter a recognizable name, such as *Laptop* or *Console*. Set its video mode, picture framing, rotation and brightness. For Full Space, place each panel at its intended position and size.
 2. In **Controls → Setups**, choose **Save this viewer** and name the setup. With Primary and the original Companion visible in Aura Home Space, choose **Save Primary and Companion** to save those two windows as a pair. ScreenDock XR stores the pair. Either participant can restore it. Use **Save this viewer** in Companion 2 for its own layout. The pair remembers the audio source or **Muted** for each viewer independently.
 3. Load a setup and review the assignments before applying it. Plug in any missing card and resolve ambiguous matches in the picker. Identical cards may need manual identification after a reconnect. Android can ask for permission again. Full Space positions are relative to the workspace origin. Android manages Home Space window positions.
 4. Use the setup menu to rename or delete a saved entry. Updating a viewer from an older build preserves its current layout. Displays start at 100% picture brightness.

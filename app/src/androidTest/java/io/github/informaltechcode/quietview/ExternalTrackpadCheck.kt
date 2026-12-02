@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.SeekBar
 import io.github.informaltechcode.quietview.capture.InputController
 import io.github.informaltechcode.quietview.geometry.LayoutStore
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.centeredRow
@@ -80,10 +81,12 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
     fun button(label: String) = WindowInspector.getGlobalWindowViews().asSequence().filter { it.isShown }
         .flatMap(::views).filterIsInstance<Button>().lastOrNull { it.isShown && it.text.toString().substringBefore('\n') == label }
     fun tap(label: String) = await { button(label)?.performClick() == true }
-    fun touch(action: Int, start: Long, x: Float, y: Float) = mainCall {
-        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, pad.width * x, pad.height * y, 0)
+    fun dispatchTouch(action: Int, start: Long, eventTime: Long, x: Float, y: Float) {
+        val event = MotionEvent.obtain(start, eventTime, action, pad.width * x, pad.height * y, 0)
         try { check(pad.dispatchTouchEvent(event)) } finally { event.recycle() }
     }
+    fun touch(action: Int, start: Long, x: Float, y: Float) =
+        mainCall { dispatchTouch(action, start, SystemClock.uptimeMillis(), x, y) }
     fun stroke(dx: Float = 0f, dy: Float = 0f, hold: Boolean = false, cancel: Boolean = false, afterMove: () -> Unit = {}) {
         val start = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, start, .45f, .45f)
@@ -94,10 +97,13 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         }
         touch(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, start, .45f + dx, .45f + dy)
     }
-    fun doubleTap() {
-        stroke()
-        SystemClock.sleep(70)
-        stroke()
+    fun doubleTap() = mainCall {
+        // Dispatch one gesture in a single UI turn so a busy emulator cannot split its taps.
+        val end = SystemClock.uptimeMillis()
+        for (start in listOf(end - 90, end - 10)) {
+            dispatchTouch(MotionEvent.ACTION_DOWN, start, start, .45f, .45f)
+            dispatchTouch(MotionEvent.ACTION_UP, start, start + 10, .45f, .45f)
+        }
     }
     try {
         tap("Controls")
@@ -131,7 +137,13 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         tap("Cancel")
         stroke(hold = true)
         await { button("Brightness") != null && button("Aspect ratio") != null }
-        tap("Cancel")
+        tap("Rotate picture")
+        tap("180°")
+        await { layout[1] == right.copy(pictureRotation = PictureRotation.HALF_TURN) && layout[0] == left }
+        stroke(hold = true)
+        tap("Rotate picture")
+        tap("0° · Original")
+        await { layout[1] == right }
         doubleTap()
         await { field(activity, "enlarged") == 1 }
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 50)

@@ -18,11 +18,13 @@ The table records the mode negotiated between the card and Android. The HDMI sou
 
 ## Choose a mode
 
-Start with **Automatic · balanced**. ScreenDock XR selects 1920 × 1080 at 30 or 29.97 fps when the card advertises it, including in multi-input setups. It prefers MJPEG when both formats offer that mode. If the card lacks 1080p30, Automatic ranks other modes near 1080p30 for one or two inputs and near 720p30 for three or more. Severe thermal pressure favors 720p30. For cards without 1080p30, **Settings → Developer tools → Favor text clarity in automatic video mode** favors larger modes within 1920 × 1080 and about 30 fps when thermal status permits.
+**Automatic · highest resolution at 30 fps** selects the supported mode with the most pixels at 30 or 29.97 fps for each card. A card that offers 4K only at 15 fps and 1080p at 30 fps opens at 1080p. When both formats offer the selected size at 30 fps, Automatic prefers MJPEG.
+
+If the card has no 30 fps mode, **Automatic** ranks its other advertised modes near 1080p for one or two inputs and near 720p for three or more. Severe thermal pressure favors 720p in that fallback. **Settings → Developer tools → Favor text clarity in automatic video mode** favors larger fallback modes within 1920 × 1080 and about 30 fps when thermal status permits.
 
 During USB negotiation, a card may report a larger maximum frame than it advertises in its descriptors. The viewer uses the larger value for its capture buffers while enforcing the 18 MiB frame limit and the shared capture memory budget.
 
-**Video mode** lists each resolution the selected card advertises at 30 or 60 fps once. Fractional rates such as 29.97 and 59.94 appear under 30 and 60 respectively. If the card supports both rates at a resolution, select the resolution and then the rate. If it supports one, selecting the resolution applies that rate. **Automatic · balanced** can still use other advertised rates. Picking a mode reopens that source. Existing sessions keep their own negotiated mode as cards are added.
+**Video mode** lists each resolution the selected card advertises at 30 or 60 fps once. Fractional rates such as 29.97 and 59.94 appear under 30 and 60 respectively. If the card supports both rates at a resolution, select the resolution and then the rate. If it supports one, selecting the resolution applies that rate. Picking a mode reopens that source. Existing sessions keep their own negotiated mode as cards are added.
 
 ## Permission and interface ownership
 

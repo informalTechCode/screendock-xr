@@ -58,6 +58,16 @@ enum class PictureFraming {
     }
 }
 
+enum class PictureRotation(val clockwiseDegrees: Int) {
+    NONE(0), RIGHT(90), HALF_TURN(180), LEFT(270);
+
+    fun orient(ratio: Float): Float = if (clockwiseDegrees % 180 == 0) ratio else 1f / ratio
+
+    companion object {
+        fun fromStored(value: Int): PictureRotation = entries.firstOrNull { it.clockwiseDegrees == value } ?: NONE
+    }
+}
+
 data class Plane(
     val slot: Int,
     val x: Float = 0f,
@@ -69,7 +79,10 @@ data class Plane(
     val brightness: Int = 100,
     val label: String = "",
     val framing: PictureFraming = PictureFraming.FULL,
+    val pictureRotation: PictureRotation = PictureRotation.NONE,
 ) {
+    fun pictureRatio(sourceRatio: Float): Float = Aspect.displayRatio(pictureRotation.orient(sourceRatio), framing)
+
     fun enlargedInPlace(): Plane {
         val scale = min(1.5f, MAX_PANEL_SIZE / maxOf(size.width, size.height))
         return copy(size = Size(size.width * scale, size.height * scale))

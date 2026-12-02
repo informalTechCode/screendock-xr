@@ -65,6 +65,7 @@ class LayoutStore(context: Context) {
             .putInt("brightness${plane.slot}", plane.brightness)
             .putString("label${plane.slot}", plane.label)
             .putString("framing${plane.slot}", plane.framing.name)
+            .putInt("pictureRotation${plane.slot}", plane.pictureRotation.clockwiseDegrees)
     }
 
     fun arrange(arrangement: Arrangement) = arrange(visible, arrangement).forEach(::update)
@@ -76,6 +77,7 @@ class LayoutStore(context: Context) {
         val (x, y, depth, yaw, width) = fields.filterNotNull()
         return Plane(slot, x, y, depth, yaw, Size(width, fields[5]!!), fields[6] == 1f,
             settings.getInt("brightness$slot", 100), settings.getString("label$slot", "").orEmpty(),
-            PictureFraming.fromStored(settings.getString("framing$slot", null))).bounded()
+            PictureFraming.fromStored(settings.getString("framing$slot", null)),
+            PictureRotation.fromStored(settings.getInt("pictureRotation$slot", 0))).bounded()
     }
 }

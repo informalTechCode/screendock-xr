@@ -43,6 +43,7 @@ import io.github.informaltechcode.quietview.geometry.Aspect
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureFraming
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.centeredRow
@@ -672,7 +673,9 @@ class ViewerActivity : ComponentActivity() {
         fun applyMode(mode: VideoMode?) {
             if (slot.generation == generation) inputs.selectMode(index, mode)
         }
-        val automatic = "Automatic · balanced"
+        val automatic = if (sizes.any { size -> size.rates.any { it.fps == 30 } }) {
+            "Automatic · highest resolution at 30 fps"
+        } else "Automatic"
         if (sizes.isEmpty()) {
             val body = dialogs.body()
             dialogs.note(body, "This input offers no 30 or 60 fps modes. Automatic uses its advertised frame rates.")
@@ -714,7 +717,15 @@ class ViewerActivity : ComponentActivity() {
                 else -> displayName(index)
             }
         }
-        dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot)) { choice ->
+        val glassesControls = dialogs.body()
+        val result = dialogs.note(glassesControls, "Retry pauses this card’s audio for 5 seconds. Video keeps playing.").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        dialogs.action(glassesControls, "Retry glasses audio") {
+            result.text = "Releasing card audio…"
+            audio.retryGlassesAudio { message -> result.text = message }
+        }
+        dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot), footer = glassesControls) { choice ->
             pairing.changeAudio(sources[choice])
         }
     }
@@ -942,11 +953,12 @@ class ViewerActivity : ComponentActivity() {
         if (point != null) xr?.placeSettingsAt(index, point, quick = gesture == PanelGesture.LONG_PRESS)
         if (gesture == PanelGesture.TAP) layoutMenu(index)
         else {
-            dialogs.picker("Display ${index + 1} quick settings", listOf("Brightness", "Aspect ratio", "Resolution")) {
+            dialogs.picker("Display ${index + 1} quick settings", listOf("Brightness", "Aspect ratio", "Rotate picture", "Resolution")) {
                 when (it) {
                     0 -> brightness(index)
                     1 -> pictureFraming(index)
-                    2 -> chooseMode(index)
+                    2 -> pictureRotation(index)
+                    3 -> chooseMode(index)
                 }
             }
         }
@@ -956,13 +968,14 @@ class ViewerActivity : ComponentActivity() {
         val spatial = xr?.active == true || (external.isPresenting && !externalTiles)
         val name = displayName(index)
         val remove = "Remove $name"
-        val labels = mutableListOf("Picture framing", "Picture brightness", "Name input")
+        val labels = mutableListOf("Picture framing", "Rotate picture", "Picture brightness", "Name input")
         if (spatial) labels.addAll(listOf("Move, resize and angle", "Fit window to source", "Arrange in a row", "Arrange in a stack", "Recenter"))
         else if (xr?.available == true && !tiled) labels.add(if (layout.fitHomeWindow) "Allow free window resizing" else "Fit window to source")
         labels.add(remove)
         dialogs.picker(name, labels) { choice ->
             when (labels[choice]) {
                 "Picture framing" -> pictureFraming(index)
+                "Rotate picture" -> pictureRotation(index)
                 "Picture brightness" -> brightness(index)
                 "Name input" -> dialogs.name("Name input", layout[index].label) {
                     layout.update(layout[index].copy(label = it))
@@ -1037,7 +1050,7 @@ class ViewerActivity : ComponentActivity() {
         Aspect.ratio(it.width, it.height, it.pixelAspect, it.rotation)
     } ?: inputs.slots[index].play?.mode?.let { Aspect.ratio(it.width, it.height) }
 
-    private fun pictureRatio(index: Int) = sourceRatio(index)?.let { Aspect.displayRatio(it, layout[index].framing) }
+    private fun pictureRatio(index: Int) = sourceRatio(index)?.let(layout[index]::pictureRatio)
 
     private fun pictureFraming(index: Int) {
         val modes = PictureFraming.entries
@@ -1052,13 +1065,40 @@ class ViewerActivity : ComponentActivity() {
             val plane = layout[index]
             val framing = modes[choice]
             if (framing == plane.framing) return@picker
-            val ratio = Aspect.displayRatio(sourceRatio(index) ?: 16f / 9f, framing)
-            // Preserve the longest edge so an upright phone gains height in a floating panel.
-            val edge = maxOf(plane.size.width, plane.size.height)
-            val size = if (ratio < 1f) Size(edge * ratio, edge) else Size(edge, edge / ratio)
-            layout.update(plane.copy(framing = framing, size = size))
-            redraw()
+            updatePicture(plane.copy(framing = framing), resize = true)
         }
+    }
+
+    private fun pictureRotation(index: Int) {
+        val rotations = PictureRotation.entries
+        val choices = rotations.map {
+            when (it) {
+                PictureRotation.NONE -> "0° · Original"
+                PictureRotation.RIGHT -> "90° clockwise"
+                PictureRotation.HALF_TURN -> "180°"
+                PictureRotation.LEFT -> "90° counterclockwise"
+            }
+        }
+        dialogs.picker("Rotate picture", choices, rotations.indexOf(layout[index].pictureRotation)) { choice ->
+            val plane = layout[index]
+            val rotation = rotations[choice]
+            if (rotation == plane.pictureRotation) return@picker
+            val updated = plane.copy(pictureRotation = rotation)
+            val source = sourceRatio(index) ?: 16f / 9f
+            val resize = plane.pictureRatio(source) != updated.pictureRatio(source)
+            updatePicture(updated, resize, source)
+        }
+    }
+
+    private fun updatePicture(plane: Plane, resize: Boolean, source: Float = sourceRatio(plane.slot) ?: 16f / 9f) {
+        val size = if (resize) {
+            val ratio = plane.pictureRatio(source)
+            // Preserve the longest edge when the picture changes shape.
+            val edge = maxOf(plane.size.width, plane.size.height)
+            if (ratio < 1f) Size(edge * ratio, edge) else Size(edge, edge / ratio)
+        } else plane.size
+        layout.update(plane.copy(size = size))
+        redraw()
     }
 
     private fun brightness(index: Int) {

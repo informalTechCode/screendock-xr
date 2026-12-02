@@ -77,17 +77,31 @@ class CaptureTest {
         assertEquals(film, UvcDescriptors.balanced(listOf(film), 1))
     }
 
-    @Test fun automaticPrefersFullHdThirtyEvenWithSeveralInputs() {
+    @Test fun automaticChoosesHighestAdvertisedResolutionAtNominalThirty() {
         val source = UvcDescriptors.parse(videoConfiguration(), 1).first { it.format == VideoFormat.MJPEG }
-        val fullHd = source.copy(width = 1920, height = 1080, interval100ns = 333_667, format = VideoFormat.YUY2)
-        val faster = fullHd.copy(interval100ns = 166_667, format = VideoFormat.MJPEG)
-        val smaller = source.copy(width = 1280, height = 720, interval100ns = 333_333)
-        val choices = listOf(smaller, faster, fullHd)
-        assertEquals(fullHd, UvcDescriptors.balanced(choices, 1))
-        assertEquals(fullHd, UvcDescriptors.balanced(choices, 4, preferText = true))
-        assertEquals(fullHd, UvcDescriptors.balanced(choices, 4))
-        assertEquals(smaller, UvcDescriptors.balanced(choices, 4, severeThermalPressure = true))
-        assertEquals(smaller, UvcDescriptors.balanced(listOf(smaller, faster), 4))
+        val fullHd = source.copy(width = 1920, height = 1080, interval100ns = 333_333)
+        val uhd = fullHd.copy(width = 3840, height = 2160, format = VideoFormat.YUY2,
+            maximumFrameBytes = 3840 * 2160 * 2, interval100ns = 333_667)
+        val wider = fullHd.copy(width = 4096, height = 1080)
+        val cinemaSixty = fullHd.copy(width = 4096, height = 2160, interval100ns = 166_667)
+        val choices = listOf(fullHd, cinemaSixty, wider, uhd)
+        assertEquals(uhd, UvcDescriptors.balanced(choices, 1))
+        assertEquals(uhd, UvcDescriptors.balanced(choices.reversed(), 4))
+        assertEquals(uhd, UvcDescriptors.balanced(choices, 4, preferText = true))
+        assertEquals(uhd, UvcDescriptors.balanced(choices, 4, severeThermalPressure = true))
+        assertEquals(cinemaSixty, captureResolutions(choices, cinemaSixty).first().rates.single().mode)
+    }
+
+    @Test fun automaticFallsBackToAnAdvertisedRateWhenThirtyIsMissing() {
+        val source = UvcDescriptors.parse(videoConfiguration(), 1).first { it.format == VideoFormat.MJPEG }
+        val fullHdTwentyFive = source.copy(interval100ns = 400_000)
+        val hdTwentyFive = fullHdTwentyFive.copy(width = 1280, height = 720)
+        val fullHdSixty = source.copy(interval100ns = 166_667)
+        val modes = listOf(fullHdSixty, hdTwentyFive, fullHdTwentyFive)
+        assertEquals(fullHdTwentyFive, UvcDescriptors.balanced(modes, 1))
+        assertEquals(hdTwentyFive, UvcDescriptors.balanced(modes, 1, severeThermalPressure = true))
+        assertEquals(fullHdSixty, UvcDescriptors.balanced(listOf(fullHdSixty), 1))
+        assertNull(UvcDescriptors.balanced(emptyList(), 1))
     }
 
     @Test fun continuousFrameIntervalsOfferOnlySupportedThirtyAndSixtySteps() {

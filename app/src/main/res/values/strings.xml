@@ -24,7 +24,7 @@
     <string name="help_viewing">Connect the HDMI source to a USB capture card, then plug the card into your Android device. Tap the picture or press the Menu key to open Controls. Use Select input to choose a card, Audio source to choose what you hear, and Tile feeds to see several displays together.\n\nFor three windows in Aura Home Space, install all three viewer APKs. In ScreenDock XR, choose Open Companion and Open Companion 2 from Controls. Keep the windows visible and assign a different capture card in each.</string>
     <string name="help_shortcuts_title">Full Space shortcuts</string>
     <string name="help_tap">Choose Enter workspace in Controls and confirm to close the other ScreenDock viewers and release their capture cards. Use Select input to add a released card here. In Full Space, tap or pinch a picture once to open its display settings.</string>
-    <string name="help_hold">Press and hold the picture for Quick Settings. Choose Brightness, Aspect ratio or Resolution.</string>
+    <string name="help_hold">Press and hold the picture for Quick Settings. Choose Brightness, Aspect ratio, Rotate picture or Resolution.</string>
     <string name="help_double_tap">Double-tap or double-pinch a picture to enlarge it. Repeat to restore its size.</string>
     <string name="help_move">Grab a panel’s move handle to place it. Drag its border to resize it. Choose Recenter in Display settings to bring the panels back in front of you.</string>
     <string name="help_back">Choose Done to close a settings panel. Press Android Back to leave Full Space and return to Home Space.</string>

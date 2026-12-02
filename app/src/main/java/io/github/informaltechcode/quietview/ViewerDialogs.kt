@@ -295,7 +295,8 @@ internal class ViewerDialogs(
         parent.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = style.dp(12) })
     }
 
-    fun picker(title: String, choices: List<String>, selected: Int? = null, choose: (Int) -> Unit): AlertDialog {
+    fun picker(title: String, choices: List<String>, selected: Int? = null, footer: View? = null,
+        choose: (Int) -> Unit): AlertDialog {
         val quick = isQuickSettings()
         lateinit var dialog: AlertDialog
         fun select(index: Int) {
@@ -305,11 +306,12 @@ internal class ViewerDialogs(
         val list = ListView(context).apply {
             if (quick) {
                 setPadding(0, 0, 0, style.dp(8))
-                itemsCanFocus = true // The quick header includes the close button.
             } else setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(10))
+            itemsCanFocus = quick || footer != null
             clipToPadding = false
             divider = ColorDrawable(style.outline)
             dividerHeight = style.dp(1)
+            if (footer != null) addFooterView(footer, null, false)
             adapter = object : BaseAdapter() {
                 override fun getCount() = choices.size
                 override fun getItem(position: Int) = choices[position]
