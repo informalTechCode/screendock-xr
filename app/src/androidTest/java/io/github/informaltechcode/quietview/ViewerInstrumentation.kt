@@ -427,6 +427,14 @@ class ViewerInstrumentation : Instrumentation() {
             waitForIdleSync()
         }
         fun openSettings() { tap("Controls"); tap("Application settings") }
+        fun backFrom(from: String, to: String) {
+            fun focusedWindowContains(label: String) = WindowInspector.getGlobalWindowViews().any {
+                it.hasWindowFocus() && it.isShown && find(it, label) != null
+            }
+            await { focusedWindowContains(from) }
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            await { focusedWindowContains(to) }
+        }
         fun openPictureClarity() {
             tap("Controls")
             tap("Display settings")
@@ -498,11 +506,9 @@ class ViewerInstrumentation : Instrumentation() {
             tap("Back to Application settings")
             verify(false)
             tap("Help")
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            waitForIdleSync()
+            backFrom("Back to Application settings", "Developer tools")
             verify(false)
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            waitForIdleSync()
+            backFrom("Developer tools", "Display settings")
             tap("Application settings")
             tap("Developer tools")
             verify(true)

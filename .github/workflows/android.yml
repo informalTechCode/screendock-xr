@@ -62,6 +62,7 @@ jobs:
             :app:test :app:lintPrimaryRelease :app:lintCompanionRelease :app:lintCompanion2Release \
             :app:assemblePrimaryRelease :app:assembleCompanionRelease :app:assembleCompanion2Release \
             :app:releaseRuntimeInventory \
+            :app:assemblePrimaryDebug :app:assembleCompanionDebug :app:assembleCompanion2Debug \
             :app:assemblePrimaryDebugAndroidTest :app:assembleCompanionDebugAndroidTest :app:assembleCompanion2DebugAndroidTest
       - name: Verify runtime dependencies and final unsigned viewer APKs
         run: |
@@ -93,11 +94,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: |
-            adb shell input keyevent KEYCODE_WAKEUP
-            adb shell wm dismiss-keyguard
-            ./gradlew --no-daemon --dependency-verification strict :app:connectedPrimaryDebugAndroidTest :app:connectedCompanionDebugAndroidTest :app:connectedCompanion2DebugAndroidTest
-            python scripts/check_viewer_pair.py --reset-debug-primary
+          script: bash scripts/check_ci_viewers.sh
       - name: Keep test and lint results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -106,6 +103,7 @@ jobs:
           path: |
             app/build/test-results/**/*.xml
             app/build/outputs/androidTest-results/**/*.xml
+            out/emulator-diagnostics/
             app/build/reports/lint-results*.xml
             unsigned/software-bill-of-materials.json
           retention-days: 14
