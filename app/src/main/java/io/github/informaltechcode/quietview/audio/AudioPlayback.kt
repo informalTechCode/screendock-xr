@@ -79,7 +79,8 @@ class AudioPlayback(
             report("Select a display with playing USB audio first.")
             return
         }
-        if (glassesTarget() == null) {
+        // On the puck, releasing capture can make the named glasses output reappear.
+        if (!isAuraAudioPuck() && glassesTarget() == null) {
             val current = routeName?.let { " Current Android output: $it." }.orEmpty()
             report("Android did not expose a unique glasses output.$current Choose the glasses as the Android media output and try again.")
             return
@@ -317,7 +318,7 @@ class AudioPlayback(
             // Resolve again after opening capture so a retry can pick up a newly exposed Aura route.
             val preferred = glassesTarget()
             if (preferred == null && (glassesRetry || isAuraAudioPuck())) {
-                end(epoch, "Muted · Android did not expose a unique glasses output")
+                end(epoch, "Muted · Android must list one XREAL AURA USB output. When it appears, reselect the display in Audio source.")
                 return
             }
             val requiredRouteId = preferred?.id ?: resumeRouteId

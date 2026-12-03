@@ -135,6 +135,9 @@ internal fun ViewerInstrumentation.checkPhysicalAuraAudioOutput() {
         "No eligible Aura route. Current=${route.productName} type=${route.type} id=${route.id}; " +
             "outputs=[$publicOutputs]; USB=[${devices.joinToString(transform = ::usbAudioSummary)}]"
     }
+    check(glassesAudioTarget(arrayOf(target, target)) == null) {
+        "More than one matching Aura output must leave capture audio muted"
+    }
     checkReplacement(target)
 }
 

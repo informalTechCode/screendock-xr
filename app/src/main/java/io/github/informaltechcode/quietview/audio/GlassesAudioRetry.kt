@@ -50,29 +50,14 @@ internal class PlaybackRouteGate(private val track: AudioTrack, private val requ
     }
 }
 
-internal fun isAuraOutput(device: AudioDeviceInfo): Boolean {
-    if (!device.isSink || device.type !in setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET)) {
-        return false
-    }
-    return device.productName.toString().trim().removePrefix("USB-Audio - ").equals("XREAL AURA", ignoreCase = true)
+internal fun isAuraOutput(isSink: Boolean, type: Int, productName: String): Boolean {
+    if (!isSink || (type != AudioDeviceInfo.TYPE_USB_DEVICE && type != AudioDeviceInfo.TYPE_USB_HEADSET)) return false
+    return productName.trim().removePrefix("USB-Audio - ").equals("XREAL AURA", ignoreCase = true)
 }
 
-internal fun glassesAudioTarget(outputs: Array<AudioDeviceInfo>): AudioDeviceInfo? {
-    val named = outputs.filter(::isAuraOutput)
-    // On this puck the app has seen Aura's port exposed as a speaker with the puck's name.
-    val speakers = outputs.filter {
-        it.isSink && it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER &&
-            it.productName.toString().trim() == "Android XR Puck"
+internal fun glassesAudioTarget(outputs: Array<AudioDeviceInfo>): AudioDeviceInfo? =
+    outputs.singleOrNull {
+        isAuraOutput(it.isSink, it.type, it.productName.toString())
     }
-    val id = chooseGlassesOutput(named.map { it.id }, speakers.map { it.id }, isAuraAudioPuck()) ?: return null
-    return outputs.singleOrNull { it.id == id }
-}
 
 internal fun isAuraAudioPuck() = Build.DEVICE == "axrpuck" && Build.MODEL == "Android XR Puck"
-
-internal fun chooseGlassesOutput(
-    named: List<Int>, puckSpeakers: List<Int>, auraPuck: Boolean,
-): Int? {
-    if (named.isNotEmpty()) return named.singleOrNull()
-    return if (auraPuck) puckSpeakers.singleOrNull() else null
-}
