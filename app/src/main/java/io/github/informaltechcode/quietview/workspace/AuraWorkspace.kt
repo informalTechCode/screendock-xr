@@ -43,7 +43,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private const val DISPLAY_SETBACK_METERS = .60f
 private const val MIN_QUICK_SETTINGS_WIDTH_METERS = .72f
 private const val ENTRY_RECOMMENDATION_GRACE_MS = 1_000L
 
@@ -162,9 +161,8 @@ class AuraWorkspace(
                     val scene = current.scene
                     val workspaceRoot = Entity.create(current, "ScreenDock XR workspace", Pose.Identity, scene.activitySpace)
                     root = workspaceRoot
-                    // Keep the system reference at its recommended pose across mode transitions.
-                    // The centered displays sit farther along that same line of sight.
-                    val referencePose = Pose(Vector3(0f, 0f, -CENTERED_ROW_DEPTH + DISPLAY_SETBACK_METERS))
+                    // Android XR centers the key entity. Place it at the middle of the visible row.
+                    val referencePose = Pose(Vector3(0f, 0f, -CENTERED_ROW_DEPTH))
                     rowReference = Entity.create(current, "Display row reference", referencePose, workspaceRoot)
                     scene.setSpaceChangedListener { event ->
                         recommended = event.recommendedPose

@@ -41,8 +41,7 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
     val controller = scene.mainPanelEntity
     val priorScale = controller.getScale(Space.ACTIVITY)
     val controllerScale = 1.6f
-    val recommendation = Pose(Vector3(.36f, .29f, -1.87f),
-        Quaternion.fromAxisAngle(Vector3.Up, 34f) * Quaternion.fromAxisAngle(Vector3.Right, -9f))
+    val tilt = Quaternion.fromAxisAngle(Vector3.Right, -19f) * Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), 13f)
 
     val widths = listOf(.75f, 1.8f, .45f, .62f, 1.35f)
     val scattered = original.map { plane ->
@@ -57,6 +56,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
     try {
         controller.setScale(controllerScale, Space.ACTIVITY)
         for (live in cases) {
+            val recommendation = if (live.size % 2 == 1) Pose(Vector3(0f, 0f, 0f), tilt) else
+                Pose(Vector3(.36f, .29f, -1.87f), Quaternion.fromAxisAngle(Vector3.Up, 34f) * tilt)
             store.replace(scattered)
             allSources.forEach { (slot, source) -> feeds.set(slot, if (slot in live) source else null) }
             workspace.update(live.map { scattered[it] })
@@ -82,8 +83,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
                     check((local - Vector3(plane.x, plane.y, -plane.depth)).length < .004f)
                     val actual = recommendation.inverse.compose(entity.getPose(Space.ACTIVITY))
                     check(abs(actual.rotation.dot(Quaternion.Identity)) > .9999f &&
-                        abs(actual.translation.y) < .004f && abs(actual.translation.z + .60f) < .004f) {
-                        "Display ${plane.slot + 1} should sit 0.60 m behind the recommended pose, got $actual"
+                        abs(actual.translation.y) < .004f && abs(actual.translation.z) < .004f) {
+                        "Display ${plane.slot + 1} should lie in the recommended plane, got $actual"
                     }
                     check(entity.size == sizes[index] && abs(entity.getScale(Space.ACTIVITY) - scales[index]) < .001f)
                     actual.translation.x
@@ -93,9 +94,17 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
                     check(centers[i - 1] + halfWidths[i - 1] <= centers[i] - halfWidths[i] + .004f) { "Overlapping or unsorted row: $centers" }
                 }
                 val middle = centers.size / 2
-                val center = if (centers.size % 2 == 1) centers[middle] else
-                    (centers[middle - 1] + halfWidths[middle - 1] + centers[middle] - halfWidths[middle]) / 2f
-                check(abs(center) < .004f) { "Wrong recenter point $center for live slots $slots, centers $centers" }
+                val visualCenter = if (centers.size % 2 == 1) entities[middle].getPose(Space.ACTIVITY).translation else {
+                    // Measure the facing edges in activity space, including each panel's scale and tilt.
+                    val left = entities[middle - 1]
+                    val right = entities[middle]
+                    val leftEdge = left.transformPoseTo(Pose(Vector3(left.size.width / 2f, 0f, 0f)), scene.activitySpace)
+                    val rightEdge = right.transformPoseTo(Pose(Vector3(-right.size.width / 2f, 0f, 0f)), scene.activitySpace)
+                    (leftEdge.translation + rightEdge.translation) * .5f
+                }
+                check((visualCenter - recommendation.translation).length < .004f) {
+                    "Live slots $slots are centered at $visualCenter, expected ${recommendation.translation}"
+                }
                 val key = checkNotNull(scene.keyEntity).getPose(Space.ACTIVITY)
                 check((key.translation - recommendation.translation).length < .004f)
                 val controls = recommendation.inverse.compose(controller.getPose(Space.ACTIVITY))
@@ -134,7 +143,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         val origin = key.getPose(Space.ACTIVITY).inverse
         val panels = field(workspace, "panels") as Map<*, *>
         val persisted = LayoutStore(activity)
-        for ((plane, distance) in listOf(near to .60f, far to .97f)) {
+        for ((plane, distance) in listOf(near to 0f, far to .37f)) {
             check(persisted[plane.slot] == plane && store[plane.slot] == plane) {
                 "Expected saved Display ${plane.slot + 1} placement $plane, got ${persisted[plane.slot]}"
             }
