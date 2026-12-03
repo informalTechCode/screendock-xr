@@ -113,7 +113,7 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var inputCheck: CheckInputPanel
     private val viewerPreferences by lazy { getPreferences(Context.MODE_PRIVATE) }
     private var pictureClarityEnabled: Boolean
-        get() = viewerPreferences.getBoolean("picture_clarity", false)
+        get() = viewerPreferences.getBoolean("picture_clarity", true)
         set(value) = viewerPreferences.edit { putBoolean("picture_clarity", value) }
     private val pictureClarityLevels: PictureClarity
         get() {

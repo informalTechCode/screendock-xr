@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-data class PictureClarity(val sharpness: Int = 60, val shadowContrast: Int = 60)
+data class PictureClarity(val sharpness: Int = 50, val shadowContrast: Int = 50)
 
 data class RenderScene(
     val planes: List<Plane> = emptyList(),

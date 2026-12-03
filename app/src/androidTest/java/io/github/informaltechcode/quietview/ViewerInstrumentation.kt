@@ -482,16 +482,13 @@ class ViewerInstrumentation : Instrumentation() {
             check(editor.commit())
             activity = launch()
             openPictureClarity()
-            verifyClarity(false, 60, 60)
-            tap(pictureClarity)
-            verifyClarity(true, 60, 60)
+            verifyClarity(true, 50, 50)
             mainCall {
                 claritySliders().getValue("Sharpness").progress = 90
                 claritySliders().getValue("Shadow contrast").progress = 25
             }
             tap(pictureClarity)
             verifyClarity(false, 90, 25)
-            tap(pictureClarity)
             tap("Done")
             openSettings()
             verify(false)
@@ -528,6 +525,8 @@ class ViewerInstrumentation : Instrumentation() {
             waitForIdleSync()
             activity = launch()
             openPictureClarity()
+            verifyClarity(false, 90, 25)
+            tap(pictureClarity)
             verifyClarity(true, 90, 25)
             tap("Done")
             openSettings()
@@ -1107,19 +1106,29 @@ class ViewerInstrumentation : Instrumentation() {
     }
 
     private fun checkPictureClarity(renderer: SceneRenderer, sources: Array<RenderSource>) {
-        fun shade(x: Int) = when {
-            x < 8 -> 0
-            x < 24 -> 12
-            x < 40 -> 96
-            else -> 160
+        fun shade(x: Int, y: Int): Int {
+            if (y < 16) return when {
+                x < 8 -> 0
+                x < 24 -> 12
+                x < 40 -> 96
+                else -> 160
+            }
+            // Two H glyphs with softened stems, one dark on light and one light on dark.
+            val column = x % 32
+            val distance = minOf(abs(column - 8), abs(column - 22))
+            val level = if (y in 23..24 && column in 8..22) 0 else ((distance - 1) * 85).coerceIn(0, 255)
+            return if (x < 32) level else 255 - level
         }
 
         val image = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
         val packed = ByteBuffer.allocateDirect(64 * 32 * 2)
-        fun limited(x: Int) = (16 + (shade(x) * 219 + 127) / 255).toByte()
+        fun limited(x: Int, y: Int) = (16 + (shade(x, y) * 219 + 127) / 255).toByte()
         for (y in 0 until 32) {
-            for (x in 0 until 64 step 2) packed.put(limited(x)).put(128.toByte()).put(limited(x + 1)).put(128.toByte())
-            for (x in 0 until 64) image.setPixel(x, y, Color.rgb(shade(x), shade(x), shade(x)))
+            for (x in 0 until 64 step 2) packed.put(limited(x, y)).put(128.toByte()).put(limited(x + 1, y)).put(128.toByte())
+            for (x in 0 until 64) {
+                val value = shade(x, y)
+                image.setPixel(x, y, Color.rgb(value, value, value))
+            }
         }
         packed.flip()
         try {
@@ -1136,14 +1145,17 @@ class ViewerInstrumentation : Instrumentation() {
                     }
                 }
                 val scene = RenderScene(listOf(Plane(0)))
+                fun draw(clarity: PictureClarity?, scale: Int = 1) {
+                    check(renderer.ready() && renderer.draw(scene.copy(pictureClarity = clarity), 64 * scale, 32 * scale, CameraView()))
+                }
                 fun read(clarity: PictureClarity?): List<Int> {
-                    check(renderer.ready() && renderer.draw(scene.copy(pictureClarity = clarity), 64, 32, CameraView()))
-                    return listOf(3, 15, 32, 39, 40).map { Color.red(pixel(it to 16)) }
+                    draw(clarity)
+                    return listOf(3, 15, 32, 39, 40).map { Color.red(pixel(it to 24)) }
                 }
                 val before = read(null)
                 val after = read(PictureClarity())
                 check(after[0] == 0 && after[1] in 1 until before[1] && after[2] == before[2] &&
-                    before[3] - after[3] in 8..13 && after[4] - before[4] in 8..13) {
+                    before[3] - after[3] in 7..9 && after[4] - before[4] in 7..9) {
                     "Unexpected picture clarity response for packed=$usePacked: $before → $after"
                 }
                 val edges = read(PictureClarity(sharpness = 100, shadowContrast = 0))
@@ -1154,6 +1166,25 @@ class ViewerInstrumentation : Instrumentation() {
                 check(shadows[0] == 0 && shadows[1] in 1 until after[1] && shadows.drop(2) == before.drop(2))
                 check(read(PictureClarity(sharpness = 0, shadowContrast = 0)) == before)
                 check(read(null) == before)
+
+                for (scale in 1..2) {
+                    fun stemContrast(sharpness: Int): List<Int> {
+                        draw(PictureClarity(sharpness = sharpness, shadowContrast = 0), scale)
+                        return listOf(0, 32).map { start ->
+                            val outside = Color.red(pixel((start + 5) * scale to 12 * scale))
+                            val inside = Color.red(pixel((start + 7) * scale - 1 to 12 * scale))
+                            if (start == 0) outside - inside else inside - outside
+                        }
+                    }
+                    val zero = stemContrast(0)
+                    val normal = stemContrast(50)
+                    val maximum = stemContrast(100)
+                    val measurement = "Soft text edge contrast for packed=$usePacked at ${scale}x: $zero → $normal → $maximum"
+                    android.util.Log.i("PictureClarityTest", measurement)
+                    for (index in zero.indices) {
+                        check(zero[index] > 0 && normal[index] - zero[index] >= 6 && maximum[index] - normal[index] >= 6) { measurement }
+                    }
+                }
             }
         } finally {
             image.recycle()

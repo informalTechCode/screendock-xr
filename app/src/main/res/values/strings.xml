@@ -26,7 +26,7 @@
     <string name="capture_format_resolution">Capture format &amp; resolution</string>
     <string name="capture_format_yuy2_description">YUY2 is uncompressed. At the same resolution, it usually keeps text cleaner and needs less CPU for decoding. It uses more USB bandwidth, which can limit resolution or frame rate.</string>
     <string name="capture_format_mjpeg_description">MJPEG uses less USB bandwidth and can offer higher resolutions or frame rates. It needs JPEG decoding, and compression can soften small text.</string>
-    <string name="picture_clarity_description">Adjusts all feeds in this viewer. Shadow contrast darkens near-black tones.</string>
+    <string name="picture_clarity_description">Sharpness brings out soft edges in captured text and images. Shadow contrast darkens near-black tones. Both apply to all feeds in this viewer.</string>
     <string name="picture_sharpness">Sharpness</string>
     <string name="picture_shadow_contrast">Shadow contrast</string>
     <string name="help_audio_mix">Keep this viewer visible to hear your capture card alongside music or video from another app. Turn off Mix with other apps in Application settings if you want other media to interrupt the capture audio.</string>

@@ -48,7 +48,7 @@ The **Capture input** section in Controls shows **Receiving video** when a live 
 
 If a portrait monitor appears sideways, select its display in **Controls → Display settings → Rotate picture**. Choose **90° clockwise** or **90° counterclockwise** to turn the picture upright. Each display remembers its rotation.
 
-**Controls → Display settings** shows the selected display’s picture and capture options under its name. **All feeds in this viewer → Picture clarity** contains **Sharpness** for text and edges and **Shadow contrast** for deeper near-black tones. Both start at 60% when you first turn on Picture clarity. Adjustments apply immediately, and each viewer remembers its own values. When a workspace is open, its controls have a separate section.
+**Controls → Display settings** shows the selected display’s picture and capture options under its name. **All feeds in this viewer → Picture clarity** is on by default, with **Sharpness** at 50% for text and edges and **Shadow contrast** at 50% for deeper near-black tones. Adjustments apply immediately, and each viewer remembers its own switch and slider settings. When a workspace is open, its controls have a separate section.
 
 When the device locks or Android backgrounds the viewer, capture pauses. Unlock and return to the viewer with the cards still connected. Each display reopens its previous card and uses the same video mode when available. In Full Space, the panels return at their saved positions and sizes relative to the workspace. On a phone, the external workspace reopens when Android makes the same secure display available. If you stopped an input, reconnected its card, or lost USB access, use **Select input** to start it again.
 
