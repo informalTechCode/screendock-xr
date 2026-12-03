@@ -22,6 +22,9 @@
     <string name="help">Help</string>
     <string name="preview_controls_hint">Tap the picture to open Controls</string>
     <string name="mix_with_other_apps">Mix with other apps</string>
+    <string name="recenter_head_direction">Use head direction to recenter</string>
+    <string name="recenter_head_direction_description">When you recenter in Full Space, place the displays where you are looking. If head tracking is unavailable, use the system center.</string>
+    <string name="recenter_system_fallback">Head tracking is off. Recenter will use the system center.</string>
     <string name="picture_clarity">Picture clarity</string>
     <string name="capture_format_resolution">Capture format &amp; resolution</string>
     <string name="capture_format_yuy2_description">YUY2 is uncompressed. At the same resolution, it usually keeps text cleaner and needs less CPU for decoding. It uses more USB bandwidth, which can limit resolution or frame rate.</string>

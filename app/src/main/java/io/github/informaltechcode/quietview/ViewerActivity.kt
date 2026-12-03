@@ -27,6 +27,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +67,7 @@ import io.github.informaltechcode.quietview.tracking.TrackingStatus
 import io.github.informaltechcode.quietview.tracking.isAura
 import io.github.informaltechcode.quietview.workspace.AuraWorkspace
 import io.github.informaltechcode.quietview.workspace.ExternalWorkspace
+import io.github.informaltechcode.quietview.workspace.HEAD_TRACKING_PERMISSION
 import io.github.informaltechcode.quietview.workspace.NativeWorkspace
 import io.github.informaltechcode.quietview.workspace.PanelGesture
 import io.github.informaltechcode.quietview.workspace.PanelPoint
@@ -125,6 +127,19 @@ class ViewerActivity : ComponentActivity() {
         }
     private val developerTools get() = viewerPreferences.getBoolean("developer_tools", false)
     private val allowScreenRecording get() = developerTools && viewerPreferences.getBoolean("allow_screen_recording", false)
+    private var resumedForHeadTracking = false
+    private val headTrackingEnabled get() = viewerPreferences.getBoolean("head_tracking_recenter", false) &&
+        checkSelfPermission(HEAD_TRACKING_PERMISSION) == PackageManager.PERMISSION_GRANTED
+    private val requestHeadTracking = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        setHeadTrackingEnabled(granted)
+        if (!granted && visible) Toast.makeText(this, R.string.recenter_system_fallback, Toast.LENGTH_LONG).show()
+    }
+
+    private fun setHeadTrackingEnabled(value: Boolean) {
+        viewerPreferences.edit { putBoolean("head_tracking_recenter", value) }
+        xr?.headTrackingForRecenter = resumedForHeadTracking && headTrackingEnabled
+    }
+
     private val restoreCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         pairing.cameraResult(granted)
     }
@@ -329,7 +344,15 @@ class ViewerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumedForHeadTracking = true
+        xr?.headTrackingForRecenter = headTrackingEnabled
         if (visible) showSensitive()
+    }
+
+    override fun onPause() {
+        resumedForHeadTracking = false
+        xr?.headTrackingForRecenter = false
+        super.onPause()
     }
 
     override fun onStop() {
@@ -459,7 +482,10 @@ class ViewerActivity : ComponentActivity() {
         val clarity = if (pictureClarityEnabled) pictureClarityLevels else null
         preview.update(RenderScene(if (spatial || !screenAvailable) emptyList() else flat, pictureClarity = clarity))
         if (planes.none { it.slot == enlarged }) enlarged = null
-        val xrPlanes = if (screenAvailable) live.map { if (it.slot == enlarged) it.enlargedInPlace() else it } else emptyList()
+        val xrPlanes = if (screenAvailable && xr?.active == true) live.map { saved ->
+            val panel = fullSpacePanel(saved)
+            if (panel.slot == enlarged) panel.enlargedInPlace() else panel
+        } else emptyList()
         xr?.update(xrPlanes, clarity)
         xr?.takeUnless { it.active }?.let { workspace ->
             if (tiled || !layout.fitHomeWindow) workspace.preferHomeAspectRatio(null)
@@ -1038,7 +1064,7 @@ class ViewerActivity : ComponentActivity() {
             }
             if (spatial) {
                 option("Move, resize and angle") { editPlane(index) }
-                option("Fit window to source") {
+                if (xr?.active != true || !layout.matchFullSpaceCapture) option("Fit window to source") {
                     val plane = layout[index]
                     val fitted = pictureRatio(index)?.let { Aspect.fitWindow(plane.size, it) }
                     if (fitted == null) {
@@ -1070,6 +1096,12 @@ class ViewerActivity : ComponentActivity() {
         }
         if (spatial || external.isPresenting) {
             dialogs.section(pane, getString(R.string.workspace_display_settings))
+            if (xr?.active == true) {
+                dialogs.toggle(pane, "Match panels to capture aspect ratio", layout.matchFullSpaceCapture) { enabled ->
+                    layout.matchFullSpaceCapture = enabled
+                    redraw()
+                }
+            }
             if (spatial) {
                 option("Arrange in a row") { layout.arrange(Arrangement.ROW); redraw() }
                 option("Arrange in a stack") { layout.arrange(Arrangement.STACK); redraw() }
@@ -1083,8 +1115,8 @@ class ViewerActivity : ComponentActivity() {
     private fun editPlane(index: Int) {
         enlarged = null
         val content = dialogs.body()
-        val widthRatio = pictureRatio(index)
         val initial = layout[index]
+        val matchCapture = xr?.active == true && layout.matchFullSpaceCapture
         fun modify(change: (Plane) -> Plane) {
             layout.update(change(layout[index]))
             redraw()
@@ -1093,27 +1125,37 @@ class ViewerActivity : ComponentActivity() {
         dialogs.stepper(content, "Vertical", "Down", "Up") { modify { p -> p.copy(y = p.y + .12f * it) } }
         dialogs.stepper(content, "Depth", "Closer", "Farther") { modify { p -> p.copy(depth = p.depth + .15f * it) } }
         dialogs.stepper(content, "Angle", "Left", "Right") { modify { p -> p.copy(yaw = p.yaw + 5f * it) } }
-        dialogs.stepper(content, "Width", "Smaller", "Larger") { modify { p ->
-            val width = (p.size.width + .10f * it).coerceIn(.18f, 3f)
-            val ratio = widthRatio ?: p.size.width / p.size.height
-            val height = if (p.locked) width / ratio else p.size.height
-            if (height in .18f..3f) p.copy(size = Size(width, height)) else p
-        } }
-        dialogs.stepper(content, "Height", "Smaller", "Larger") { modify { p ->
-            val height = (p.size.height + .10f * it).coerceIn(.18f, 3f)
-            val ratio = widthRatio ?: p.size.width / p.size.height
-            val width = if (p.locked) height * ratio else p.size.width
-            if (width in .18f..3f) p.copy(size = Size(width, height)) else p
-        } }
-        dialogs.toggle(content, "Lock aspect when resizing", initial.locked) { locked ->
+        fun resize(horizontal: Boolean, step: Int) = modify { saved ->
+            val shown = if (matchCapture) fullSpacePanel(saved) else saved
+            val size = shown.size
+            val ratio = if (matchCapture) size.width / size.height else pictureRatio(index) ?: size.width / size.height
+            val next = if (horizontal) {
+                val width = (size.width + .10f * step).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE)
+                Size(width, if (shown.locked) width / ratio else size.height)
+            } else {
+                val height = (size.height + .10f * step).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE)
+                Size(if (shown.locked) height * ratio else size.width, height)
+            }
+            if (next.width in MIN_PANEL_SIZE..MAX_PANEL_SIZE && next.height in MIN_PANEL_SIZE..MAX_PANEL_SIZE)
+                saved.copy(size = next) else saved
+        }
+        dialogs.stepper(content, "Width", "Smaller", "Larger") { resize(horizontal = true, it) }
+        dialogs.stepper(content, "Height", "Smaller", "Larger") { resize(horizontal = false, it) }
+        if (!matchCapture) dialogs.toggle(content, "Lock aspect when resizing", initial.locked) { locked ->
             modify { p -> p.copy(locked = locked) }
         }
         dialogs.panel("Place Display ${index + 1}", content)
     }
 
-    private fun sourceRatio(index: Int): Float? = inputs.slots[index].play?.latest()?.use {
+    private fun sourceRatio(index: Int): Float? = inputs.source(index)?.acquire()?.use {
         Aspect.ratio(it.width, it.height, it.pixelAspect, it.rotation)
-    } ?: inputs.slots[index].play?.mode?.let { Aspect.ratio(it.width, it.height) }
+    } ?: inputs.slots[index].play?.mode?.let { Aspect.ratio(it.width, it.height, it.pixelAspect) }
+
+    private fun fullSpacePanel(plane: Plane): Plane {
+        if (!layout.matchFullSpaceCapture) return plane
+        val ratio = sourceRatio(plane.slot)?.let(plane::pictureRatio) ?: return plane
+        return plane.copy(size = Aspect.capturePanel(plane.size, ratio), locked = true)
+    }
 
     private fun pictureRatio(index: Int) = sourceRatio(index)?.let(layout[index]::pictureRatio)
 
@@ -1207,6 +1249,15 @@ class ViewerActivity : ComponentActivity() {
             viewerPreferences.edit().putBoolean("mix_with_other_apps", enabled).apply()
             audio.mixWithOtherApps = enabled
             setAudioChoice(desiredAudioSlot)
+        }
+        if (hasXr) {
+            dialogs.toggle(pane, getString(R.string.recenter_head_direction), headTrackingEnabled) { enabled ->
+                if (enabled && checkSelfPermission(HEAD_TRACKING_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+                    dialog.dismiss()
+                    requestHeadTracking.launch(HEAD_TRACKING_PERMISSION)
+                } else setHeadTrackingEnabled(enabled)
+            }
+            dialogs.note(pane, getString(R.string.recenter_head_direction_description))
         }
         val advanced = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun showTools(enabled: Boolean) {

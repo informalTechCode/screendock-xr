@@ -9,6 +9,11 @@ class LayoutStore(context: Context) {
     private var current = List(INPUT_LIMIT, ::load)
     private var mask = settings.getInt("displayMask", 3) and ((1 shl INPUT_LIMIT) - 1)
     val visible get() = current.filter { mask and (1 shl it.slot) != 0 }
+    var matchFullSpaceCapture = settings.getBoolean("matchFullSpaceCapture", true)
+        set(value) {
+            field = value
+            settings.edit().putBoolean("matchFullSpaceCapture", value).apply()
+        }
     var fitHomeWindow = settings.getBoolean("fitHomeWindow", true)
         set(value) {
             field = value

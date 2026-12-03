@@ -2,15 +2,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Optional on Android XR, requested when the wearer enables head direction for recenter. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <!-- XREAL Aura tracking opens two sockets on the glasses' local USB Ethernet network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <permission android:name="${applicationId}.PEER_ACCESS" android:protectionLevel="signature" />
     <uses-permission android:name="${peerPackage}.PEER_ACCESS" />
     <uses-permission android:name="${secondPeerPackage}.PEER_ACCESS" />
-    <queries>
+    <queries tools:node="replace">
         <package android:name="${peerPackage}" />
         <package android:name="${secondPeerPackage}" />
+        <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
+        <intent>
+            <action android:name="org.khronos.openxr.OpenXRRuntimeService" />
+        </intent>
     </queries>
     <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
     <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
@@ -29,6 +35,7 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/ScreenDockXrTheme">
+        <uses-native-library android:name="libopenxr.google.so" android:required="false" />
         <service android:name=".peer.ViewerPeerService" android:exported="true"
             android:permission="${applicationId}.PEER_ACCESS" />
         <activity

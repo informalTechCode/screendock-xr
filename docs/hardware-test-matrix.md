@@ -53,6 +53,8 @@ Use two moving patterns with distinct names and easily distinguished audio signa
 
 ## Check the picture and spatial sizing
 
+On December 3, 2026, the wearer looked up and held the glasses’ recenter button with two live displays in signed Companion 2 build 61. Both display panels straightened, and their middle gap landed within 1 mm of Android XR’s recommended point. The puck’s compositor reported approximately 20° of upward head pitch. The gap was about 34° right and 31° below the rendered viewing direction. This measurement used compositor transforms on the physical puck. Build 61 used the system target. Repeat the upward press with **Use head direction to recenter** enabled to check placement against the glasses’ tracked direction.
+
 Use a border pattern with a marker in each corner. On Aura, check a 16:9 source and a source with a different aspect ratio in single-feed Home Space. Compare the visible window shape before and after **Allow free window resizing** and **Fit window to source**, then confirm all four markers remain visible. Tile multiple feeds and verify window resizing remains free. In Full Space use **Fit window to source** on one panel. Verify its center, depth and angle stay the same and other inputs continue. For an external display, confirm head turns in each axis and verify both complete pictures in confirmed SBS with a matching raster.
 
 In Home Space, select **Tile feeds** with two widescreen test patterns. Start with a wide window and raise its height until the pictures stack. Expand the window diagonally and verify that both pictures grow, remain in display order and retain all four corners.

@@ -63,7 +63,10 @@ def inventory():
         require(entry["spdx"] in ALLOWED_LICENSES, f"Disallowed license for {entry['name']}")
         require(entry["abis"] and (ROOT / entry["license_text"]).is_file(),
                 f"Missing native dependency data for {entry['name']}")
-        require((ROOT / entry["source"]).is_dir(), f"Missing native source for {entry['name']}")
+        if "coordinate" in entry:
+            require(entry["coordinate"] in coordinates, f"Unreviewed native distribution for {entry['name']}")
+        else:
+            require((ROOT / entry["source"]).is_dir(), f"Missing native source for {entry['name']}")
     return items
 
 
@@ -188,6 +191,15 @@ def runtime_report(graph):
             f"\nStale: {sorted(approved.keys() - actual)}")
     hashes = verified_artifact_hashes()
     jvm = [component_package(approved[coordinate], hashes) for coordinate in sorted(actual)]
+    # Attribute native payloads from a Maven distribution to its exact released component.
+    for component in jvm:
+        coordinate = f"{component['group']}:{component['name']}:{component['version']}"
+        for payload in items["native_libraries"]:
+            if payload.get("coordinate") == coordinate:
+                component["properties"].extend(
+                    {"name": "screendock-xr:native-library", "value": f"lib/{abi}/{payload['name']}"}
+                    for abi in payload["abis"]
+                )
     version = project_version()
     native = [{
         "type": "library", "name": entry["name"], "version": version,
@@ -196,7 +208,7 @@ def runtime_report(graph):
             {"name": "screendock-xr:source-path", "value": entry["source"]},
             {"name": "screendock-xr:abis", "value": ", ".join(entry["abis"])},
         ],
-    } for entry in items["native_libraries"]]
+    } for entry in items["native_libraries"] if "coordinate" not in entry]
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
         "metadata": {"component": {

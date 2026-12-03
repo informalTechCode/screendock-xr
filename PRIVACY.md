@@ -6,6 +6,10 @@ Video flows through bounded native memory, decoding buffers, and GPU textures to
 
 After unlock, a visible viewer can reopen the same USB attachment in its previous display if Android still grants camera and USB access. Android’s saved task state holds the temporary attachment key and video mode for this purpose. Selecting **Stop** clears the assignment. A new attachment or a lost grant requires a fresh selection.
 
+### Head direction in Android XR Full Space
+
+**Use head direction to recenter** is optional in each viewer. With your Android head-tracking permission, the viewer opens a local session with the installed OpenXR runtime while the workspace is active and unlocked. When you recenter, it reads the glasses’ position and orientation to place the displays. It releases the session when you leave the workspace, lock the device or switch the option off. Head poses are processed in memory and discarded. [Android XR permissions](https://developer.android.com/develop/xr/permissions)
+
 ### XREAL Aura on a phone
 
 When you choose **Track XREAL Aura** in the external workspace, ScreenDock XR uses Android’s `ACCESS_NETWORK_STATE` and `INTERNET` permissions to find the glasses’ USB‑Ethernet link and open two TCP connections. Android calls the socket permission `INTERNET` even for a direct local connection. The app binds both sockets to the identified Ethernet network and connects only to the glasses’ fixed link-local address. It reads motion reports and queries the input mode. If you choose 2D or side-by-side in Glasses display settings, it sends that choice through the same wired connection and reads the mode back. Captured video and audio never pass through these sockets. Leaving the workspace, stopping tracking, or losing the device closes the connection. The feature works independently of the phone’s Wi‑Fi and mobile-data connections when Android exposes the USB link. [Android network permissions](https://developer.android.com/privacy-and-security/local-network-permission) · [Network routing details](docs/threat-model.md)

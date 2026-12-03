@@ -13,6 +13,7 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     ndkVersion = "29.0.14206865"
+    buildFeatures { prefab = true }
 
     defaultConfig {
         applicationId = baseApplicationId
@@ -97,6 +98,7 @@ dependencies {
     compileOnly(project(":xr-abi"))
     implementation("androidx.activity:activity:1.8.0")
     implementation("androidx.xr.scenecore:scenecore:1.0.0")
+    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.49")
     testImplementation("junit:junit:4.13.2")
 }
 

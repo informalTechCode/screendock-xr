@@ -48,6 +48,16 @@ object Aspect {
         if (fit.width !in minSize..maxSize || fit.height !in minSize..maxSize) return null
         return if (abs(fit.width - size.width) < .001f && abs(fit.height - size.height) < .001f) size else fit
     }
+
+    /** Trim the panel to the visible picture, enlarging only when a native handle would be too small. */
+    fun capturePanel(size: Size, ratio: Float): Size {
+        if (!ratio.isFinite() || ratio <= 0f) return size
+        val supported = ratio.coerceIn(MIN_PANEL_SIZE / MAX_PANEL_SIZE, MAX_PANEL_SIZE / MIN_PANEL_SIZE)
+        val fit = contain(size, supported)
+        val scale = maxOf(1f, MIN_PANEL_SIZE / minOf(fit.width, fit.height))
+        return Size((fit.width * scale).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE),
+            (fit.height * scale).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE))
+    }
 }
 
 enum class PictureFraming {

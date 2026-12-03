@@ -21,7 +21,9 @@ VARIANTS = {
     "companion2": (BASE_ID + ".companion2", "ScreenDock XR Companion 2"),
 }
 ABI_MACHINES = {"arm64-v8a": 183, "x86_64": 62}
-VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET")
+VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE",
+                      "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
+                      "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM")
 
 
 def require(condition, message):
@@ -120,9 +122,17 @@ def viewer_access_policy(manifest, app, expected_id):
     require(not any(item.name in {"permission-tree", "permission-group", "instrumentation"}
                     for item in manifest.children), "Unexpected manifest declaration")
     queries = child(manifest, "queries")
-    require(len(queries.children) == len(peers) and
+    require(len(queries.children) == len(peers) + 2 and
             {item.get("name") for item in queries.children if item.name == "package"} == peers,
-            "Package visibility must name both other suite viewers")
+            "Unexpected viewer package visibility")
+    broker = child(queries, "provider")
+    require(broker.attrs == {ANDROID + "authorities": "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"}
+            and not broker.children, "Unexpected OpenXR broker visibility")
+    intent = child(queries, "intent")
+    action = child(intent, "action")
+    require(not intent.attrs and len(intent.children) == 1 and not action.children and
+            action.attrs == {ANDROID + "name": "org.khronos.openxr.OpenXRRuntimeService"},
+            "Only the OpenXR runtime service may be queried by intent")
 
     components = {"activity", "activity-alias", "service", "receiver", "provider"}
     entries = [item for item in app.children if item.name in components]
@@ -162,6 +172,9 @@ def manifest_policy(aapt2, apk, expected_id, expected_label, expected_code, expe
     libraries = [item for item in app.children if item.name == "uses-library"]
     require(len(libraries) == 1 and libraries[0].get("name") == "com.android.extensions.xr" and
             libraries[0].get("required") == "false", "Unexpected installed viewer library requirements")
+    native_runtime = child(app, "uses-native-library")
+    require(native_runtime.get("name") == "libopenxr.google.so" and native_runtime.get("required") == "false",
+            "Only the optional installed Android XR native runtime may be used")
     badging = run(aapt2, "dump", "badging", apk)
     require(f"application-label:'{expected_label}'" in badging, f"Wrong launcher label for {apk.name}")
     return {"package": expected_id, "versionName": expected_version, "versionCode": expected_code,

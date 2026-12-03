@@ -82,6 +82,7 @@ class ViewerInstrumentation : Instrumentation() {
     private var auraRetryCard: String? = null
     private var auraRetryMode: String? = null
     private var auraRetrySeconds: String? = null
+    private var headRecenter: String? = null
     private var testPrefix: String? = null
     private var peerCase: String? = null
 
@@ -94,6 +95,7 @@ class ViewerInstrumentation : Instrumentation() {
         auraRetryCard = arguments?.getString("auraRetryCard")
         auraRetryMode = arguments?.getString("auraRetryMode")
         auraRetrySeconds = arguments?.getString("auraRetrySeconds")
+        headRecenter = arguments?.getString("headRecenter")
         testPrefix = arguments?.getString("testPrefix")
         peerCase = arguments?.getString("peer_case")
         start()
@@ -103,7 +105,10 @@ class ViewerInstrumentation : Instrumentation() {
         val checks = mutableListOf<Pair<String, () -> Unit>>()
         val selectedCase = peerCase
         val retryCard = auraRetryCard
-        if (retryCard != null) {
+        val recenterCase = headRecenter
+        if (recenterCase != null) {
+            checks.add("emulatorHeadRecenter-$recenterCase" to { checkHeadRecenter(recenterCase) })
+        } else if (retryCard != null) {
             checks.add("physicalAuraCardRetry" to { checkPhysicalAuraCardRetry(retryCard, auraRetryMode, auraRetrySeconds) })
         } else if (auraAudioOutput) {
             checks.add("physicalAuraAudioOutput" to ::checkPhysicalAuraAudioOutput)

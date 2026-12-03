@@ -18,7 +18,9 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.EntityMoveListener
+import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.PanelEntity
+import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import io.github.informaltechcode.quietview.capture.InputController
@@ -26,12 +28,14 @@ import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.capture.VideoMode
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureFraming
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.workspace.AuraWorkspace
 import kotlin.math.abs
 
 internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activity, workspace: AuraWorkspace, inputs: InputController) {
     val store = field(activity, "layout") as LayoutStore
+    val previousMatchCapture = store.matchFullSpaceCapture
     val first = store[0]
     val second = store[1]
     val choices = inputs.slots[1].choices
@@ -156,6 +160,22 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
     try {
         runOnMainSync {
             dialogs.dismissCurrent()
+            store.matchFullSpaceCapture = true
+            val historical = first.copy(size = Size(1.25f, .78f), framing = PictureFraming.FULL, pictureRotation = PictureRotation.NONE)
+            store.update(historical)
+            redraw()
+            val fitted = entity(0)
+            val move = fitted.getComponentsOfType(MovableComponent::class.java).single()
+            val resize = fitted.getComponentsOfType(ResizableComponent::class.java).single()
+            // The fixture sends 16:9. Its historical 1.25-by-.78 m panel would have black bars.
+            check(abs(fitted.size.height - .703125f) < .004f && abs(fitted.size.width - 1.25f) < .004f)
+            check(abs(move.size.height - fitted.size.height) < .004f &&
+                abs(resize.affordanceSize.width - fitted.size.width) < .004f && resize.isFixedAspectRatioEnabled)
+            check(store[0] == historical)
+            store.update(historical.copy(pictureRotation = PictureRotation.RIGHT))
+            redraw()
+            check(abs(fitted.size.width - .78f * 9f / 16f) < .004f && abs(fitted.size.height - .78f) < .004f)
+            check(abs(move.size.width - fitted.size.width) < .004f && abs(resize.affordanceSize.height - fitted.size.height) < .004f)
             store.update(first.copy(size = Size(.8f, .45f)))
             store.update(second.copy(size = Size(1.6f, .9f), brightness = 87, framing = PictureFraming.FULL))
             inputs.slots[1].choices = listOf(mode, mode.copy(interval100ns = 166_833),
@@ -298,6 +318,7 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
     } finally {
         runOnMainSync {
             dialogs.dismissCurrent()
+            store.matchFullSpaceCapture = previousMatchCapture
             store.update(first)
             store.update(second)
             inputs.slots[1].choices = choices

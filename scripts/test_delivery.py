@@ -28,9 +28,16 @@ class SuiteManifestTest(unittest.TestCase):
             manifest_element("uses-permission", name="android.permission.CAMERA"),
             manifest_element("uses-permission", name="android.permission.ACCESS_NETWORK_STATE"),
             manifest_element("uses-permission", name="android.permission.INTERNET"),
+            manifest_element("uses-permission", name="android.permission.HEAD_TRACKING"),
+            manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR"),
+            manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR_SYSTEM"),
             *(manifest_element("uses-permission", name=peer + ".PEER_ACCESS") for peer in peers),
             manifest_element("permission", name=viewer + ".PEER_ACCESS", protectionLevel="0x2"),
-            manifest_element("queries", [manifest_element("package", name=peer) for peer in peers]), app,
+            manifest_element("queries", [
+                *(manifest_element("package", name=peer) for peer in peers),
+                manifest_element("provider", authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"),
+                manifest_element("intent", [manifest_element("action", name="org.khronos.openxr.OpenXRRuntimeService")]),
+            ]), app,
         ])
 
     def setUp(self):
@@ -51,7 +58,9 @@ class SuiteManifestTest(unittest.TestCase):
                 tree = self.manifest(viewer, peers)
                 self.assertEqual(set(viewer_access_policy(tree, child(tree, "application"), viewer)),
                                  {"android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE",
-                                  "android.permission.INTERNET"} | {peer + ".PEER_ACCESS" for peer in peers})
+                                  "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
+                                  "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"}
+                                 | {peer + ".PEER_ACCESS" for peer in peers})
 
     def test_ordinary_permission_or_additional_protection_flags_rejected(self):
         for level in ("0", "1", "0x12"):
@@ -73,6 +82,16 @@ class SuiteManifestTest(unittest.TestCase):
 
     def test_missing_service_permission_rejected(self):
         del child(self.app, "service").attrs[ANDROID + "permission"]
+        self.assertRejected()
+
+    def test_other_broker_and_service_queries_rejected(self):
+        queries = child(self.tree, "queries")
+        broker = child(queries, "provider")
+        original = broker.get("authorities")
+        broker.attrs[ANDROID + "authorities"] += ";extra.provider"
+        self.assertRejected()
+        broker.attrs[ANDROID + "authorities"] = original
+        child(child(queries, "intent"), "action").attrs[ANDROID + "name"] = "android.intent.action.MAIN"
         self.assertRejected()
 
     def test_peer_service_intent_filter_and_extra_component_rejected(self):
@@ -116,6 +135,8 @@ class DeliveryPolicyTest(unittest.TestCase):
                 for abi, machine in (("arm64-v8a", 183), ("x86_64", 62)):
                     struct.pack_into("<H", self.elf, 18, machine)
                     archive.writestr(f"lib/{abi}/libscreendock_xr_usb.so", self.elf)
+                    archive.writestr(f"lib/{abi}/libscreendock_xr_head.so", self.elf)
+                    archive.writestr(f"lib/{abi}/libopenxr_loader.so", self.elf)
             with self.assertRaisesRegex(ValueError, "Test code packaged in classes2.dex"):
                 archive_policy(apk, signed=False)
 

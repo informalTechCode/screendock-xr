@@ -4,6 +4,8 @@ package io.github.informaltechcode.quietview.workspace
 import android.app.KeyguardManager
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -45,6 +47,9 @@ import kotlin.math.abs
 
 private const val MIN_QUICK_SETTINGS_WIDTH_METERS = .72f
 private const val ENTRY_RECOMMENDATION_GRACE_MS = 1_000L
+private const val RECENTER_ORIGIN_SETTLE_MS = 700L
+private const val FULL_SPACE_STATUS = "Android XR · Full Space"
+private const val SYSTEM_CENTER_STATUS = "$FULL_SPACE_STATUS · head tracking unavailable, using system center"
 
 interface NativeWorkspace : AutoCloseable {
     val available: Boolean
@@ -52,6 +57,7 @@ interface NativeWorkspace : AutoCloseable {
     val fullSpaceBeforeSleep: Boolean
     val status: String
     var allowScreenRecording: Boolean
+    var headTrackingForRecenter: Boolean
     fun suspendForSleep()
     fun restoreAfterSleep(fullSpace: Boolean)
     fun toggle()
@@ -88,6 +94,27 @@ class AuraWorkspace(
     private var root: Entity? = null
     private var rowReference: Entity? = null
     private var session: Session? = null
+    private val headTracking = RecenterHeadTracking(activity)
+    override var headTrackingForRecenter = false
+        set(value) {
+            field = value
+            if (!value) cancelHeadPlacement()
+            syncHeadTracking()
+            if (!value && status == SYSTEM_CENTER_STATUS) {
+                status = FULL_SPACE_STATUS
+                changed()
+            }
+        }
+    private var placement = 0L
+    private val main = Handler(Looper.getMainLooper())
+    private var settlingTarget: SettlingHeadTarget? = null
+    private val finishSettling = Runnable { cancelHeadPlacement() }
+    private val originChanged = Runnable {
+        val scene = session?.scene ?: return@Runnable
+        settlingTarget?.project(SystemClock.uptimeMillis()) {
+            scene.perceptionSpace.transformPoseTo(it, scene.activitySpace)
+        }?.let(::applyWorkspacePosition)
+    }
     private var recommended: Pose? = null
     private var home = Pose.Identity
     private var homeScale = 1f
@@ -115,7 +142,9 @@ class AuraWorkspace(
     private val capabilities = Consumer<Set<SpatialCapability>> { values ->
         val next = SpatialCapability.SPATIAL_UI in values
         if (next != active) {
+            cancelHeadPlacement()
             active = next
+            syncHeadTracking()
             if (next) {
                 if (sleeping || entryRecommendationDeadline != 0L) expectEntryRecommendation()
                 enteringFullSpace = true
@@ -127,8 +156,8 @@ class AuraWorkspace(
                 scene?.mainPanelEntity?.setScale(1.25f, Space.ACTIVITY)
                 positionWorkspace()
                 activity.window.decorView.postOnAnimation { enteringFullSpace = false }
-                session?.let { controllerHandles = ControllerHandles(it) }
-                status = "Android XR · Full Space"
+                session?.let { controllerHandles = ControllerHandles(it, ::cancelHeadPlacement) }
+                status = FULL_SPACE_STATUS
             } else {
                 entryRecommendationDeadline = 0L
                 if (sleeping || !screenUnlocked()) lostFullSpaceAtLock = true
@@ -211,13 +240,19 @@ class AuraWorkspace(
     private fun screenUnlocked() = activity.getSystemService(PowerManager::class.java)?.isInteractive == true &&
         activity.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
+    private fun syncHeadTracking() {
+        headTracking.setEnabled(headTrackingForRecenter && active && !sleeping && screenUnlocked())
+    }
+
     private fun expectEntryRecommendation() {
         // A runtime that omits its entry callback must still honor later headset recenter events.
         entryRecommendationDeadline = SystemClock.uptimeMillis() + ENTRY_RECOMMENDATION_GRACE_MS
     }
 
     override fun suspendForSleep() {
+        cancelHeadPlacement()
         sleeping = true
+        syncHeadTracking()
         if (active) {
             lostFullSpaceAtLock = true
             update(emptyList())
@@ -226,6 +261,7 @@ class AuraWorkspace(
 
     override fun restoreAfterSleep(fullSpace: Boolean) {
         sleeping = false
+        syncHeadTracking()
         lostFullSpaceAtLock = false
         if (!fullSpace) {
             entryRecommendationDeadline = 0L
@@ -243,6 +279,7 @@ class AuraWorkspace(
 
     override fun toggle() {
         val scene = session?.scene ?: return
+        cancelHeadPlacement()
         if (active) {
             entryRecommendationDeadline = 0L
             settingsAnchor = null
@@ -258,20 +295,63 @@ class AuraWorkspace(
 
     override fun recenter(): Boolean {
         if (!active || sleeping || session == null) return false
+        cancelHeadPlacement()
         val row = centeredRow(panels.values.map { it.plane })
         if (row.isNotEmpty()) {
             update(row)
             onRowCentered(row)
         }
-        positionWorkspace()
+        val current = placement
+        headTracking.sample { head ->
+            if (current != placement || !active || sleeping || !screenUnlocked()) return@sample
+            val scene = session?.scene ?: return@sample
+            // OpenXR reports VIEW in Android's unbounded perception space. Convert the pose
+            // using the current SceneCore transform, which can change during a hardware recenter.
+            val now = SystemClock.uptimeMillis()
+            val projection = head?.let { SettlingHeadTarget(it, now + RECENTER_ORIGIN_SETTLE_MS) }
+            if (projection != null) {
+                // Register before reading the transform so an origin update between the two
+                // callbacks cannot slip through. Both projections run on the UI thread.
+                scene.activitySpace.addOriginChangedListener(activity.mainExecutor, originChanged)
+                settlingTarget = projection
+            }
+            val target = projection?.project(now) { scene.perceptionSpace.transformPoseTo(it, scene.activitySpace) }
+            if (target == null) positionWorkspace() else {
+                // SceneCore's origin notification follows its transform update, and can arrive
+                // after its space-change event. Keep this same world target through that transition.
+                main.postDelayed(finishSettling, RECENTER_ORIGIN_SETTLE_MS)
+                applyWorkspacePosition(target)
+            }
+            if (headTrackingForRecenter && (status == FULL_SPACE_STATUS || status == SYSTEM_CENTER_STATUS)) {
+                val next = if (target == null) SYSTEM_CENTER_STATUS else FULL_SPACE_STATUS
+                if (status != next) {
+                    status = next
+                    changed()
+                }
+            }
+        }
         return true
     }
 
+    private fun cancelHeadPlacement() {
+        placement++
+        if (settlingTarget == null) return
+        settlingTarget = null
+        main.removeCallbacks(finishSettling)
+        if (activity.lifecycle.currentState != Lifecycle.State.DESTROYED) {
+            session?.scene?.activitySpace?.removeOriginChangedListener(originChanged)
+        }
+    }
+
     private fun positionWorkspace() {
+        cancelHeadPlacement()
+        applyWorkspacePosition(recommended ?: Pose(Vector3(0f, 0f, -CENTERED_ROW_DEPTH)))
+    }
+
+    private fun applyWorkspacePosition(target: Pose) {
         val scene = session?.scene ?: return
         settingsAnchor?.takeIf { it.quickSlot != null }?.let { setControllerScale(it.returnScale) }
         settingsAnchor = null
-        val target = recommended ?: Pose(Vector3(0f, 0f, -CENTERED_ROW_DEPTH))
         if (panels.isEmpty()) {
             scene.mainPanelEntity.setPose(target, Space.ACTIVITY)
         } else {
@@ -285,6 +365,7 @@ class AuraWorkspace(
         if (!active || sleeping) return
         val scene = session?.scene ?: return
         val feed = panels[slot]?.entity ?: return
+        cancelHeadPlacement()
         val size = feed.size
         // Offset along the feed's own normal so the controls sit just in front of the picture.
         val hit = Pose(Vector3(point.x * size.width, point.y * size.height, .06f))
@@ -404,6 +485,8 @@ class AuraWorkspace(
     }
 
     override fun close() {
+        cancelHeadPlacement()
+        headTracking.close()
         settingsAnchor = null
         if (activity.lifecycle.currentState == Lifecycle.State.DESTROYED) {
             // The Session's lifecycle observer has already disposed these entities.
@@ -439,7 +522,10 @@ class AuraWorkspace(
             active && panels[plane.slot] === this && !moving && !resizing
         }, onBack = {
             if (active && panels[plane.slot] === this) toggle()
-        }) { gesture, point -> onPanelGesture(plane.slot, gesture, point) }
+        }) { gesture, point ->
+            cancelHeadPlacement()
+            onPanelGesture(plane.slot, gesture, point)
+        }
         private val movable = MovableComponent.createCustomMovable(xr, false, activity.mainExecutor, this)
         val resizable = ResizableComponent.create(xr,
             FloatSize3d(MIN_PANEL_SIZE, MIN_PANEL_SIZE, 0f), FloatSize3d(MAX_PANEL_SIZE, MAX_PANEL_SIZE, 0f),
@@ -489,11 +575,13 @@ class AuraWorkspace(
         }
 
         override fun onMoveStart(entity: Entity, initialInputRay: Ray, initialPose: Pose, initialScale: Float, initialParent: Entity) {
+            cancelHeadPlacement()
             moving = true
             gestures.cancel()
         }
 
         override fun onMoveUpdate(entity: Entity, currentInputRay: Ray, currentPose: Pose, currentScale: Float) {
+            cancelHeadPlacement()
             moving = true
             gestures.cancel()
             move(currentPose, false)
@@ -507,6 +595,7 @@ class AuraWorkspace(
 
         override fun accept(event: ResizeEvent) {
             if (event.entity !== entity || panels[plane.slot] !== this) return
+            cancelHeadPlacement()
             resizing = event.resizeState == ResizeEvent.ResizeState.START || event.resizeState == ResizeEvent.ResizeState.ONGOING
             gestures.cancel()
             if (event.resizeState != ResizeEvent.ResizeState.END) return
