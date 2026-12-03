@@ -1216,7 +1216,6 @@ class ViewerActivity : ComponentActivity() {
                 dialogs.action(advanced, "Capture statistics") { dialog.dismiss(); captureStatistics(index) }
             }
             dialogs.section(advanced, "Capture tuning")
-            dialogs.toggle(advanced, "Favor text clarity in automatic video mode", inputs.preferText) { inputs.preferText = it }
             dialogs.toggle(advanced, "Allow a small audio alignment buffer", audio.preferLipSync) { audio.preferLipSync = it }
         }
         dialogs.toggle(pane, getString(R.string.developer_tools), developerTools) { enabled ->

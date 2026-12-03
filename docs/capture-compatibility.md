@@ -21,11 +21,13 @@ The table records the mode negotiated between the card and Android. The HDMI sou
 
 At the same resolution, uncompressed **YUY2** usually gives cleaner text and needs less CPU work for decoding. It uses more USB bandwidth. **MJPEG** compresses each frame, which can make higher resolutions or frame rates possible over the same connection. JPEG decoding adds CPU work, and compression can soften fine detail.
 
-**Automatic** tries YUY2 first, even when MJPEG offers a higher resolution. Within the preferred format it selects the most pixels at 30 or 29.97 fps. On the tested Cam Link 4K this selects 1080p30 YUY2. To capture 4K text on that card, choose **MJPEG → 3840 × 2160 · 16:9 → 30 fps**.
+**Automatic** compares the pixel counts of all advertised YUY2 and MJPEG resolutions. It requests the largest resolution and prefers YUY2 when both formats offer that size. For example, a card advertising MJPEG up to 3840 × 2160 and YUY2 up to 1920 × 1080 will start with 3840 × 2160 MJPEG.
 
-If 4K or higher exceeds USB bandwidth, Automatic tries an advertised 1080p mode in the same orientation, preferring the same format. Automatic can also try MJPEG after a YUY2 negotiation failure or if the YUY2 stream opens without producing a first frame within five seconds. After a 1080p bandwidth fallback, that MJPEG attempt stays at or below 1080p. A manual choice requests the exact format, dimensions and rate.
+Within the selected format and resolution, Automatic prefers 30 or 29.97 fps. If neither is offered, it chooses the closest advertised rate below 30 fps, or the closest higher rate if all the rates are above 30 fps. A card offering 4K only at 15 fps and 1080p at 30 fps therefore starts at 4K15. To prioritize motion, you can select 1080p30 manually.
 
-If the preferred format has no 30 fps mode, **Automatic** ranks its other advertised modes near 1080p for one or two inputs and near 720p for three or more. Severe thermal pressure favors 720p in that fallback. **Application settings → Developer tools → Favor text clarity in automatic video mode** favors larger fallback modes within 1920 × 1080 and about 30 fps when thermal status permits.
+If the highest mode exceeds USB bandwidth and the other format offers a resolution above 1080p, Automatic tries the largest such mode first. For example, if a card offers 4K in both formats and 4K YUY2 exceeds the available bandwidth, Automatic tries 4K MJPEG next. For an initial request of 4K or higher, if that high-resolution retry fails or is unavailable, the viewer can fall back to an advertised 1080p mode in the same orientation, preferring the original format. Once it steps down, further retries stay at or below 1080p.
+
+If a mode fails to negotiate or opens without producing a first frame within five seconds, Automatic can also retry with the other advertised format. This works from YUY2 to MJPEG and from MJPEG to YUY2. A manual choice requests the exact format, dimensions and rate.
 
 During USB negotiation, a card may report a larger maximum frame than it advertises in its descriptors. The viewer uses the larger value for its capture buffers while enforcing the 18 MiB frame limit and the shared capture memory budget.
 

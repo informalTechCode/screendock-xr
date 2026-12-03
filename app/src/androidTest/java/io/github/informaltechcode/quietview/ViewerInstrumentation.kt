@@ -415,8 +415,7 @@ class ViewerInstrumentation : Instrumentation() {
         val previousClarityLevels = clarityKeys.associateWith { preferences.all[it] as? Int }
         val mix = "Mix with other apps"
         val pictureClarity = "Picture clarity"
-        val clarity = "Favor text clarity in automatic video mode"
-        val advanced = listOf("Check input", "Capture statistics", clarity, "Allow a small audio alignment buffer")
+        val advanced = listOf("Check input", "Capture statistics", "Allow a small audio alignment buffer")
         fun tap(label: String) {
             await { WindowInspector.getGlobalWindowViews().any { it.isShown && find(it, label) != null } }
             mainCall {
@@ -509,16 +508,6 @@ class ViewerInstrumentation : Instrumentation() {
             tap("Application settings")
             tap("Developer tools")
             verify(true)
-            mainCall {
-                val inputs = field(activity, "inputs") as InputController
-                val toggle = find(actionWindow(activity, clarity), clarity) as CompoundButton
-                val initial = inputs.preferText
-                try {
-                    check(toggle.isChecked == initial)
-                    toggle.performClick()
-                    check(inputs.preferText != initial && toggle.isChecked == inputs.preferText)
-                } finally { toggle.isChecked = initial }
-            }
             tap("Capture statistics")
             tap("Done")
             runOnMainSync { activity.finish() }

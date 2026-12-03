@@ -16,7 +16,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
@@ -61,6 +60,7 @@ class InputController(
             internal set
         internal var openingMode: ModePreference? = null
         internal var descriptorChoice: VideoMode? = null
+        internal var isFormatFallback = false
         internal var requireExactMode = false
         internal var attemptedMode: VideoMode? = null
         internal var firstFrameFallback: VideoMode? = null
@@ -79,7 +79,6 @@ class InputController(
     }
 
     private val usb = context.getSystemService(UsbManager::class.java)
-    private val power = context.getSystemService(PowerManager::class.java)
     private val ui = Handler(Looper.getMainLooper())
     private val sources = AtomicReferenceArray<RenderSource?>(INPUT_LIMIT)
     private val permissionAction = context.packageName + ".USB_INPUT_PERMISSION." + UUID.randomUUID()
@@ -89,12 +88,6 @@ class InputController(
     private var lastToast = 0L
     @Volatile private var visible = false
     private var destroyed = false
-    private val prefs = context.getSharedPreferences("capture_modes", Context.MODE_PRIVATE)
-    var preferText: Boolean = prefs.getBoolean("prefer_text", false)
-        set(value) {
-            field = value
-            prefs.edit().putBoolean("prefer_text", value).apply()
-        }
     val slots = List(INPUT_LIMIT, ::Slot)
     val hostAvailable = context.packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST) && usb != null
     var devices: List<UsbDevice> = emptyList()
@@ -218,7 +211,8 @@ class InputController(
 
     private fun startSelection(index: Int, device: UsbDevice, preference: ModePreference?,
                                openingMode: ModePreference? = preference, trial: ModeTrial? = null,
-                               requireExactMode: Boolean = trial != null, descriptor: VideoMode? = null) {
+                               requireExactMode: Boolean = trial != null, descriptor: VideoMode? = null,
+                               isFormatFallback: Boolean = false) {
         if (!visible || !cameraAllowed() || !connected(device)) return
         if (slots.any { it.index != index && it.device?.deviceName == device.deviceName }) return
         val slot = slots[index]
@@ -227,6 +221,7 @@ class InputController(
         slot.preference = preference
         slot.openingMode = openingMode
         slot.descriptorChoice = descriptor
+        slot.isFormatFallback = isFormatFallback
         slot.trial = trial
         slot.requireExactMode = requireExactMode
         if (usb?.hasPermission(device) == true) {
@@ -295,6 +290,7 @@ class InputController(
         slot.trial = null
         slot.trialMessage = null
         slot.firstFrameFallback = null
+        slot.isFormatFallback = false
         beforeStop(index)
         sources.set(index, null)
         slot.worker.execute { closeSession(slot) }
@@ -349,8 +345,9 @@ class InputController(
                     play.hasDecodedFrame(), play.failure != null) } == true -> restoreMode(slot.index, automatic = true)
                 fallback != null && play != null &&
                     (play.failure != null || SystemClock.elapsedRealtime() >= slot.firstFrameDeadline) -> {
-                    startSelection(slot.index, device, slot.preference, ModePreference.from(fallback), descriptor = fallback)
-                    slot.detail = "YUY2 delivered no video. Trying MJPEG."
+                    startSelection(slot.index, device, slot.preference, ModePreference.from(fallback),
+                        descriptor = fallback, isFormatFallback = true)
+                    slot.detail = "${play.mode.format} delivered no video. Trying ${fallback.width} × ${fallback.height} ${fallback.format}."
                 }
                 slot.play?.failure != null -> {
                     val failure = slot.play?.failure
@@ -385,9 +382,7 @@ class InputController(
         val preference = slot.preference
         val descriptor = slot.descriptorChoice
         val strict = slot.requireExactMode
-        val concurrent = slots.count { it.device != null }
-        val preferText = preferText
-        val thermal = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
+        val isFormatFallback = slot.isFormatFallback
         slot.status = InputStatus.OPENING
         changed()
         slot.worker.execute {
@@ -411,41 +406,43 @@ class InputController(
                     ?: throw UsbStreamException(5, "Android could not read the capture card’s USB descriptors.")
                 choices = UvcDescriptors.parse(descriptors, configuration)
                 if (choices.isNotEmpty()) audio = UacDescriptors.parse(descriptors, configuration)
-                val exact = descriptor?.takeIf { it in choices } ?: requested?.let { choices.firstOrNull(it::matches) }
-                fun best(available: List<VideoMode>) = UvcDescriptors.balanced(
-                    available, concurrent, severeThermalPressure = thermal >= PowerManager.THERMAL_STATUS_SEVERE,
-                    preferText = preferText,
-                )
-                val mode = if (strict) exact else exact ?: best(choices)
+                // A first-frame retry resumes on the other format, within the previously selected size.
+                var available = if (isFormatFallback && descriptor != null) {
+                    startupModesAfterFallback(choices, descriptor, restrictFormat = true)
+                } else choices
+                val exact = descriptor?.takeIf { it in available } ?: requested?.let { available.firstOrNull(it::matches) }
+                val mode = if (strict) exact else exact ?: UvcDescriptors.automaticMode(available)
                 attempted = mode
                 if (requested != null && exact == null) detail = if (strict) "Requested mode is unavailable." else "Saved mode unavailable. Using automatic."
                 if (mode != null) {
-                    val automatic = !strict && (preference == null || exact == null)
+                    val automatic = !strict && (isFormatFallback || preference == null || exact == null)
                     var candidate: VideoMode = mode
-                    // A descriptor selected as the automatic startup fallback follows a failed raw stream.
-                    var available = if (automatic && descriptor == mode && mode.format == VideoFormat.MJPEG)
-                        choices.filter { it.format == VideoFormat.MJPEG } else choices
+                    var deferredHd: VideoMode? = null
                     while (true) {
                         if (slot.generation != generation || !visible) return@execute
                         if (!stillGranted(device)) throw SecurityException()
                         attempted = candidate
-                        val jpeg = if (automatic && candidate.format == VideoFormat.YUY2)
-                            best(available.filter { it.format == VideoFormat.MJPEG }) else null
+                        val alternate = if (automatic) UvcDescriptors.automaticMode(available.filter { it.format != candidate.format }) else null
                         try {
                             result = UvcCapture.open(connection, candidate, allowKernelHandoff = true)
-                            firstFrameFallback = jpeg
+                            firstFrameFallback = alternate ?: deferredHd
                             break
                         } catch (error: UsbStreamException) {
-                            val hd = UvcDescriptors.automaticBandwidthFallback(candidate, available, error.error, automatic)
-                            if (hd != null) {
-                                candidate = hd
-                                available = available.filter { it.width <= hd.width && it.height <= hd.height }
+                            if (!modeStartupError(error.error)) throw error
+                            val hd = deferredHd ?: UvcDescriptors.automaticBandwidthFallback(candidate, available, error.error, automatic)
+                            val next = preferredStartupFallback(alternate, hd) ?: throw error
+                            if (next == hd) {
+                                // Both high-resolution formats may have failed. Either can still work at HD.
+                                available = if (deferredHd != null) startupModesAfterFallback(choices, next, restrictFormat = false)
+                                    else startupModesAfterFallback(available, next, restrictFormat = next.format != candidate.format)
+                                deferredHd = null
                                 detail = "Automatic switched to 1080p due to USB bandwidth."
-                            } else if (jpeg != null && rawModeStartupError(error.error)) {
-                                candidate = jpeg
-                                available = available.filter { it.format == VideoFormat.MJPEG }
-                                detail = "YUY2 could not start. Automatic switched to MJPEG."
-                            } else throw error
+                            } else {
+                                detail = "${candidate.format} could not start. Automatic switched to ${next.format}."
+                                available = startupModesAfterFallback(available, next, restrictFormat = true)
+                                deferredHd = hd
+                            }
+                            candidate = next
                         }
                     }
                     slot.workerSession = result
@@ -565,7 +562,16 @@ private fun Bundle.mode(key: String): ModePreference? {
 }
 
 /** Errors which may be specific to the format, payload size or endpoint negotiation. */
-internal fun rawModeStartupError(error: Int): Boolean = error in setOf(5, 12, 22, USB_BANDWIDTH_ERROR, 32, 34, 71, 75, 110)
+internal fun modeStartupError(error: Int): Boolean = error in setOf(5, 12, 22, USB_BANDWIDTH_ERROR, 32, 34, 71, 75, 110)
+
+internal fun preferredStartupFallback(alternate: VideoMode?, hd: VideoMode?): VideoMode? {
+    if (alternate == null || hd == null) return hd ?: alternate
+    return if (alternate.width.toLong() * alternate.height > hd.width.toLong() * hd.height) alternate else hd
+}
+
+/** Keep a bandwidth downshift in bounds and never return to a format that failed startup. */
+internal fun startupModesAfterFallback(modes: List<VideoMode>, selected: VideoMode, restrictFormat: Boolean): List<VideoMode> =
+    modes.filter { it.width <= selected.width && it.height <= selected.height && (!restrictFormat || it.format == selected.format) }
 
 internal fun usbOpenRetryDelay(error: Int, retriesUsed: Int, resuming: Boolean = false): Long? {
     // Linux EIO, EAGAIN, EPROTO and ETIMEDOUT can occur while a newly enumerated device settles.
