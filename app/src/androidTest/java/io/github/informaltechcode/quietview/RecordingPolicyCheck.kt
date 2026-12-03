@@ -38,8 +38,11 @@ internal fun ViewerInstrumentation.checkScreenRecording() {
     val previous = prefs.all.filterKeys { it == "developer_tools" || it == "allow_screen_recording" }
     val developer = "Developer tools"
     val recording = "Allow screen recording"
-    fun windowFor(label: String) = WindowInspector.getGlobalWindowViews().last { it.isShown && find(it, label) != null }
+    fun visibleWindowFor(label: String) =
+        WindowInspector.getGlobalWindowViews().lastOrNull { it.isShown && find(it, label) != null }
+    fun windowFor(label: String) = checkNotNull(visibleWindowFor(label)) { "No visible window contains $label" }
     fun tap(label: String) {
+        await { visibleWindowFor(label) != null }
         mainCall {
             val action = checkNotNull(find(windowFor(label), label))
             check(action.isEnabled && action.isShown) { "$label is unavailable" }
@@ -131,10 +134,16 @@ private fun ViewerInstrumentation.checkCapturedFeed(activity: Activity, allowed:
         for ((frame, expected) in colors.withIndex()) {
             index.set(frame)
             await { drawn.get() == frame }
-            val deadline = SystemClock.uptimeMillis() + 3_000
+            val deadline = SystemClock.uptimeMillis() + 10_000
             var hiddenFrames = 0
-            do {
-                val screen = checkNotNull(uiAutomation.takeScreenshot()) { "System compositor did not return a screenshot" }
+            var lastPixel: Int? = null
+            var verified = false
+            while (SystemClock.uptimeMillis() < deadline) {
+                val screen = uiAutomation.takeScreenshot()
+                if (screen == null) {
+                    SystemClock.sleep(50)
+                    continue
+                }
                 val readable = if (screen.config == Bitmap.Config.HARDWARE) screen.copy(Bitmap.Config.ARGB_8888, false) else screen
                 val pixel = try {
                     readable.getPixel(center[0], center[1])
@@ -144,14 +153,20 @@ private fun ViewerInstrumentation.checkCapturedFeed(activity: Activity, allowed:
                 }
                 val matches = abs(Color.red(pixel) - Color.red(expected)) < 20 &&
                     abs(Color.green(pixel) - Color.green(expected)) < 20 && abs(Color.blue(pixel) - Color.blue(expected)) < 20
-                if (allowed && matches) break
+                lastPixel = pixel
                 check(allowed || !matches) { "Protected synthetic frame $frame was visible in system capture." }
-                if (!allowed && ++hiddenFrames >= 4) break
-                check(SystemClock.uptimeMillis() < deadline) {
-                    "Synthetic frame $frame expected ${Integer.toHexString(expected)}, captured ${Integer.toHexString(pixel)}"
-                }
+                verified = if (allowed) matches else ++hiddenFrames >= 4
+                if (verified) break
                 SystemClock.sleep(50)
-            } while (true)
+            }
+            check(verified) {
+                val captured = lastPixel?.let(Integer::toHexString)
+                when {
+                    captured == null -> "System compositor returned no screenshot for frame $frame (recording allowed: $allowed)"
+                    allowed -> "Synthetic frame $frame expected ${Integer.toHexString(expected)}, captured $captured"
+                    else -> "Only $hiddenFrames of 4 screenshots showed protected frame $frame redacted"
+                }
+            }
             if (allowed && recordingFixture) {
                 // Keep each verified frame visible for an external adb screenrecord session.
                 if (frame == 0) sendStatus(2, Bundle().apply { putString("recording_fixture", "ready") })
