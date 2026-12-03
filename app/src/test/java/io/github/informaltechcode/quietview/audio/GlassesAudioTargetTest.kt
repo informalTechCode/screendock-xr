@@ -22,4 +22,11 @@ class GlassesAudioTargetTest {
         assertFalse(isAuraOutput(true, AudioDeviceInfo.TYPE_USB_DEVICE, "Android XR Puck"))
         assertFalse(isAuraOutput(false, AudioDeviceInfo.TYPE_USB_DEVICE, "XREAL AURA"))
     }
+
+    @Test fun onlyExactPuckSpeakerCanBeCheckedAsTheSystemMediaRoute() {
+        assertTrue(isPuckMediaOutput(true, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Android XR Puck"))
+        assertFalse(isPuckMediaOutput(true, AudioDeviceInfo.TYPE_TELEPHONY, "Android XR Puck"))
+        assertFalse(isPuckMediaOutput(true, AudioDeviceInfo.TYPE_USB_HEADSET, "DJI Pocket 3"))
+        assertFalse(isPuckMediaOutput(true, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "Phone"))
+    }
 }

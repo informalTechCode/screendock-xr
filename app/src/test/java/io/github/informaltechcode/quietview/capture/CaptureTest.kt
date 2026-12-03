@@ -12,6 +12,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureTest {
+    @Test fun suggestAdvertisedMjpegOnlyAfterAYuy2Failure() {
+        val slot = InputController.Slot(0)
+        slot.choices = UvcDescriptors.parse(videoConfiguration(), 1)
+        val raw = slot.choices.first { it.format == VideoFormat.YUY2 }
+        val jpeg = slot.choices.first { it.format == VideoFormat.MJPEG }
+        slot.attemptedMode = raw
+        slot.status = InputStatus.ACTIVE
+        assertNull(slot.mjpegSuggestion)
+        slot.status = InputStatus.ERROR
+        assertNotNull(slot.mjpegSuggestion)
+        slot.attemptedMode = jpeg
+        assertNull(slot.mjpegSuggestion)
+        slot.attemptedMode = raw
+        slot.choices = listOf(raw)
+        assertNull(slot.mjpegSuggestion)
+    }
+
     @Test fun acceptsTaggedArm64NativeHandles() {
         assertTrue(isUsbError(-71L))
         assertTrue(isUsbError(0L))

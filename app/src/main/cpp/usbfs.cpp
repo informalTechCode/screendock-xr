@@ -137,12 +137,6 @@ int usb_clear_halt(const UsbPipe* pipe, int endpoint) {
     return ioctl(pipe->fd, USBDEVFS_CLEAR_HALT, &address) == 0 ? 0 : -errno;
 }
 
-int usb_submit(const UsbPipe* pipe, UsbRequest* request) {
-    if (ioctl(pipe->fd, USBDEVFS_SUBMITURB, request->urb) < 0) return -errno;
-    request->pending = true;
-    return 0;
-}
-
 int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count) {
     if (packet_bytes <= 0 || packet_bytes > 1024 * 1024 || packet_count < 0 ||
         packet_count > 32 || request_count <= 0 || request_count > kMaxRequests ||
@@ -172,12 +166,15 @@ int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count,
     return 0;
 }
 
-int usb_start(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count) {
-    const int prepared = usb_prepare(pipe, endpoint, packet_bytes, packet_count, request_count);
-    if (prepared < 0) return prepared;
-    for (int index = 0; index < request_count; ++index) {
-        const int result = usb_submit(pipe, &pipe->requests[index]);
-        if (result < 0) return result;
+int usb_replenish(UsbPipe* pipe) {
+    for (int index = 0; index < pipe->request_count; ++index) {
+        auto* request = &pipe->requests[index];
+        if (request->pending) continue;
+        if (ioctl(pipe->fd, USBDEVFS_SUBMITURB, request->urb) < 0) {
+            // Drain requests already accepted by the kernel, then retry this idle buffer.
+            return errno == EAGAIN || errno == EINTR ? 1 : -errno;
+        }
+        request->pending = true;
     }
     return 0;
 }

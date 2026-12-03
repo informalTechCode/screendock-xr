@@ -10,7 +10,6 @@
 namespace {
 constexpr int kPackets = 8;
 constexpr int kMaxPacketBytes = 4096;
-constexpr int kPressurePollMillis = 4;
 constexpr int kReadPollMillis = 50;
 constexpr int64_t kNoDataTimeoutNanos = 1000000000LL;
 
@@ -26,19 +25,6 @@ struct Audio {
     int64_t last_data;
     unsigned char* output;
 };
-
-// A positive result means the kernel temporarily declined another isochronous request.
-// Keep the request idle and drain anything already scheduled before attempting it again.
-int replenish_audio(UsbPipe* pipe) {
-    for (int index = 0; index < pipe->request_count; ++index) {
-        auto* request = &pipe->requests[index];
-        if (request->pending) continue;
-        const int result = usb_submit(pipe, request);
-        if (result == -EAGAIN || result == -EINTR) return 1;
-        if (result < 0) return result;
-    }
-    return 0;
-}
 
 int set_rate(Audio* stream, int rate) {
     unsigned char buffer[3] = {
@@ -164,7 +150,7 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
     if (env->GetArrayLength(destination) < pipe->request_bytes || env->GetArrayLength(time) < 1) return -EINVAL;
 
     if (stream->last_data == 0) stream->last_data = monotonic_nanos();
-    const int scheduled = replenish_audio(pipe);
+    const int scheduled = usb_replenish(pipe);
     if (scheduled < 0) return scheduled;
     UsbRequest* request = nullptr;
     const int timeout = scheduled > 0 ? kPressurePollMillis : kReadPollMillis;

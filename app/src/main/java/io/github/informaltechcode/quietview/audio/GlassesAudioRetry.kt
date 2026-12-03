@@ -55,9 +55,28 @@ internal fun isAuraOutput(isSink: Boolean, type: Int, productName: String): Bool
     return productName.trim().removePrefix("USB-Audio - ").equals("XREAL AURA", ignoreCase = true)
 }
 
-internal fun glassesAudioTarget(outputs: Array<AudioDeviceInfo>): AudioDeviceInfo? =
-    outputs.singleOrNull {
-        isAuraOutput(it.isSink, it.type, it.productName.toString())
+internal data class GlassesAudioRoute(val device: AudioDeviceInfo, val followSystem: Boolean) {
+    val preferredDevice get() = device.takeUnless { followSystem }
+}
+
+internal fun isPuckMediaOutput(isSink: Boolean, type: Int, productName: String) =
+    isSink && type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && productName == "Android XR Puck"
+
+internal fun AudioDeviceInfo.outputLabel() =
+    if (isAuraAudioPuck() && isPuckMediaOutput(isSink, type, productName.toString())) {
+        "System media route (reported as ${productName})"
+    } else productName.toString()
+
+internal fun glassesAudioTarget(outputs: Array<AudioDeviceInfo>, auraPuck: Boolean = isAuraAudioPuck()): GlassesAudioRoute? {
+    val named = outputs.filter { isAuraOutput(it.isSink, it.type, it.productName.toString()) }
+    if (named.isNotEmpty()) return named.singleOrNull()?.let { GlassesAudioRoute(it, followSystem = false) }
+    if (!auraPuck) return null
+    // On axrpuck the app can see the active USB port with its ID intact but its name and type masked.
+    // Use this ID only to check Android's choice on a playing track. Never request the speaker.
+    val masked = outputs.singleOrNull {
+        isPuckMediaOutput(it.isSink, it.type, it.productName.toString())
     }
+    return masked?.let { GlassesAudioRoute(it, followSystem = true) }
+}
 
 internal fun isAuraAudioPuck() = Build.DEVICE == "axrpuck" && Build.MODEL == "Android XR Puck"

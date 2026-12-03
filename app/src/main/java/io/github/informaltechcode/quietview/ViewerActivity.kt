@@ -517,7 +517,8 @@ class ViewerActivity : ComponentActivity() {
             else -> slot.status.label
         }
         val speed = play?.speed?.takeIf { it != UsbSpeed.UNKNOWN || developerTools }?.label()
-        chrome.status.text = listOfNotNull(source, speed, slot.detail).joinToString(" · ")
+        val mjpegSuggestion = slot.mjpegSuggestion
+        chrome.status.text = listOfNotNull(source, speed, slot.detail, mjpegSuggestion).joinToString(" · ")
         val audioStatus = when {
             audioInput == null -> audio.status
             audio.status == "Muted · audio focus unavailable" -> "Tap ${getString(R.string.app_name)} to play audio from $audioName"
@@ -554,6 +555,7 @@ class ViewerActivity : ComponentActivity() {
             xr?.active == true && live.isNotEmpty() -> "$workspaceStatus\nGrab a window handle to move it or drag its border to resize."
             spatial -> workspaceStatus
             !inputs.hostAvailable || renderFailed || activePlane == null -> source
+            mjpegSuggestion != null -> "$source. $mjpegSuggestion"
             slot.status == InputStatus.EMPTY && inputs.devices.isEmpty() -> getString(R.string.connect_capture_card)
             slot.status == InputStatus.EMPTY -> "Select a capture card to see its picture here."
             slot.status == InputStatus.DETACHED -> "Capture card disconnected. Reconnect the card, then select it again."
@@ -567,6 +569,7 @@ class ViewerActivity : ComponentActivity() {
         val idleAction = when {
             spatial || !inputs.hostAvailable || renderFailed -> null
             activePlane == null -> chrome.add
+            mjpegSuggestion != null -> chrome.modes
             chrome.connect.isEnabled && play == null -> chrome.connect
             else -> null
         }
@@ -579,7 +582,7 @@ class ViewerActivity : ComponentActivity() {
             selectedName != null -> "$selectedName · $workspaceStatus"
             else -> workspaceStatus
         }, spatial = !externalTiles, canMove = live.any { it.slot == selected }, moving = movingSlot != null)
-        startDefaultAudio()
+        startSelectedAudio()
     }
 
     private fun tryDefaultInput() {
@@ -600,7 +603,7 @@ class ViewerActivity : ComponentActivity() {
         if (hasFocus && screenAvailable && ::audio.isInitialized && audio.status == "Muted · audio focus unavailable") {
             audio.mute()
             automaticAudioAttempt = null
-            startDefaultAudio()
+            startSelectedAudio()
         }
     }
 
@@ -744,7 +747,7 @@ class ViewerActivity : ComponentActivity() {
         }
         dialogs.action(glassesControls, "Retry glasses audio") {
             result.text = "Releasing card audio…"
-            audio.retryGlassesAudio { message -> result.text = message }
+            startSelectedAudio { message -> result.text = message }
         }
         dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot), footer = glassesControls) { choice ->
             pairing.changeAudio(sources[choice])
@@ -755,21 +758,27 @@ class ViewerActivity : ComponentActivity() {
         desiredAudioSlot = slot
         automaticAudioAttempt = null
         audio.mute()
-        startDefaultAudio()
+        startSelectedAudio()
     }
 
-    private fun startDefaultAudio() {
-        val index = desiredAudioSlot ?: return
-        val slot = inputs.slots[index]
-        val session = slot.play
+    private fun startSelectedAudio(retryReport: ((String) -> Unit)? = null) {
+        val slot = desiredAudioSlot?.let(inputs.slots::get)
+        val session = slot?.play
         if (session == null) automaticAudioAttempt = null
-        if (!screenAvailable || audio.selected != null || session == null ||
-            automaticAudioAttempt === session || !session.hasRecentFrame()) return
-        val device = slot.device ?: return
-        val mode = slot.audioChoices.firstOrNull() ?: return
-        if (!inputs.stillGranted(device)) return
+        if (retryReport == null && (audio.selected != null || automaticAudioAttempt === session)) return
+        val device = slot?.device
+        val mode = slot?.audioChoices?.firstOrNull()
+        if (!screenAvailable || session == null || !session.hasRecentFrame() || device == null || mode == null) {
+            retryReport?.invoke("Select a display with live video and supported USB audio first.")
+            return
+        }
+        if (!inputs.stillGranted(device)) {
+            retryReport?.invoke("USB audio access unavailable.")
+            return
+        }
         automaticAudioAttempt = session
-        audio.choose(index, device, mode)
+        if (retryReport == null) audio.choose(slot.index, device, mode)
+        else audio.retryGlassesAudio(slot.index, device, mode, retryReport)
     }
 
     private fun applyLayout(setup: ViewerSetup) {

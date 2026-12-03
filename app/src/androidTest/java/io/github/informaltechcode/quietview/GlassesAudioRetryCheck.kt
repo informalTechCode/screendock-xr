@@ -10,11 +10,13 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import io.github.informaltechcode.quietview.audio.CaptureAudioRetry
 import io.github.informaltechcode.quietview.audio.PlaybackRouteGate
 import io.github.informaltechcode.quietview.audio.glassesAudioTarget
+import io.github.informaltechcode.quietview.audio.outputLabel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -65,8 +67,9 @@ internal fun ViewerInstrumentation.checkGlassesAudioReplacement() {
     val sink = currentMediaOutput()
     val manager = checkNotNull(targetContext.getSystemService(AudioManager::class.java))
     for (speaker in manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) {
-        check(glassesAudioTarget(arrayOf(speaker)) == null) {
-            "The built-in speaker was offered with no connected glasses"
+        check(glassesAudioTarget(arrayOf(speaker), auraPuck = false) == null)
+        check(glassesAudioTarget(arrayOf(speaker), auraPuck = true)?.preferredDevice == null) {
+            "The built-in speaker was explicitly requested"
         }
     }
     checkReplacement(sink)
@@ -135,10 +138,14 @@ internal fun ViewerInstrumentation.checkPhysicalAuraAudioOutput() {
         "No eligible Aura route. Current=${route.productName} type=${route.type} id=${route.id}; " +
             "outputs=[$publicOutputs]; USB=[${devices.joinToString(transform = ::usbAudioSummary)}]"
     }
-    check(glassesAudioTarget(arrayOf(target, target)) == null) {
-        "More than one matching Aura output must leave capture audio muted"
+    check(glassesAudioTarget(arrayOf(target.device, target.device)) == null) {
+        "More than one matching output must leave the route unresolved"
     }
-    checkReplacement(target)
+    checkReplacement(target.device, target.preferredDevice)
+    sendStatus(0, Bundle().apply {
+        putString("stream", "Available outputs: " + outputs.joinToString { "${it.productName} type=${it.type} id=${it.id}" } +
+            ". Current media: ${route.productName} id=${route.id}. Confirmed track: ${target.device.outputLabel()} id=${target.device.id}.")
+    })
 }
 
 private fun usbAudioSummary(device: UsbDevice): String {
@@ -154,14 +161,14 @@ private fun usbAudioSummary(device: UsbDevice): String {
     return "${device.vendorId.toString(16)}:${device.productId.toString(16)}{$summary}"
 }
 
-private fun checkReplacement(sink: AudioDeviceInfo) {
+private fun checkReplacement(sink: AudioDeviceInfo, preference: AudioDeviceInfo? = sink) {
     val track = streamingOutput(48_000)
     try {
-        check(track.setPreferredDevice(sink))
+        if (preference != null) check(track.setPreferredDevice(preference))
         track.play()
         val gate = PlaybackRouteGate(track, sink.id)
         while (!gate.poll()) SystemClock.sleep(10)
-        check(track.preferredDevice?.id == sink.id && checkStreaming(track).id == sink.id)
+        check(track.preferredDevice?.id == preference?.id && checkStreaming(track).id == sink.id)
     } finally {
         track.release()
     }

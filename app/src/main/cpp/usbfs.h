@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 constexpr int kMaxRequests = 8;
+constexpr int kPressurePollMillis = 4;
 constexpr int kKernelVideoClaim = 2001;
 constexpr int kKernelAudioClaim = 2002;
 
@@ -41,9 +42,9 @@ int usb_control(const UsbPipe* pipe, int type, int request, int value, int index
 int usb_speed(const UsbPipe* pipe);
 int usb_clear_halt(const UsbPipe* pipe, int endpoint);
 int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count);
-int usb_start(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count);
+// Returns 0 when all requests are pending, 1 on temporary submission pressure, or a negative errno.
+int usb_replenish(UsbPipe* pipe);
 int usb_reap(UsbPipe* pipe, UsbRequest** request, int timeout_ms);
-int usb_submit(const UsbPipe* pipe, UsbRequest* request);
 void usb_quiesce(UsbPipe* pipe);
 void usb_close(UsbPipe* pipe);
 int64_t monotonic_nanos();

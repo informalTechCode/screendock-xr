@@ -71,6 +71,10 @@ class InputController(
             internal set
         var detail: String? = null
             internal set
+        internal val mjpegSuggestion: String? get() =
+            if ((status == InputStatus.ERROR || status == InputStatus.BANDWIDTH) &&
+                attemptedMode?.format == VideoFormat.YUY2 && choices.any { it.format == VideoFormat.MJPEG }
+            ) "Try MJPEG in Capture format & resolution. It can use less USB bandwidth than YUY2." else null
         @Volatile var generation = 0
             internal set
         internal var permissionIntent: PendingIntent? = null

@@ -79,6 +79,9 @@ class ViewerInstrumentation : Instrumentation() {
     internal var recordingFixture = false
         private set
     private var auraAudioOutput = false
+    private var auraRetryCard: String? = null
+    private var auraRetryMode: String? = null
+    private var auraRetrySeconds: String? = null
     private var testPrefix: String? = null
     private var peerCase: String? = null
 
@@ -88,6 +91,9 @@ class ViewerInstrumentation : Instrumentation() {
         exportUiFixture = arguments?.getString("export_ui_fixture") == "true"
         recordingFixture = arguments?.getString("recording_fixture") == "true"
         auraAudioOutput = arguments?.getString("auraAudioOutput") == "true"
+        auraRetryCard = arguments?.getString("auraRetryCard")
+        auraRetryMode = arguments?.getString("auraRetryMode")
+        auraRetrySeconds = arguments?.getString("auraRetrySeconds")
         testPrefix = arguments?.getString("testPrefix")
         peerCase = arguments?.getString("peer_case")
         start()
@@ -96,7 +102,10 @@ class ViewerInstrumentation : Instrumentation() {
     override fun onStart() {
         val checks = mutableListOf<Pair<String, () -> Unit>>()
         val selectedCase = peerCase
-        if (auraAudioOutput) {
+        val retryCard = auraRetryCard
+        if (retryCard != null) {
+            checks.add("physicalAuraCardRetry" to { checkPhysicalAuraCardRetry(retryCard, auraRetryMode, auraRetrySeconds) })
+        } else if (auraAudioOutput) {
             checks.add("physicalAuraAudioOutput" to ::checkPhysicalAuraAudioOutput)
         } else if (recordingFixture) {
             checks.add("systemCaptureOfSyntheticFeed" to {
@@ -174,7 +183,7 @@ class ViewerInstrumentation : Instrumentation() {
                 val retry = checkNotNull(find(picker, "Retry glasses audio"))
                 check(audio.selected == null && retry.isEnabled && retry.performClick())
                 check(views(picker).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString() == "Select a display with playing USB audio first."
+                    it.isShown && it.text.toString() == "Select a display with live video and supported USB audio first."
                 })
                 check(selected.isChecked && audio.selected == null && !audio.testTone.playing)
                 check(checkNotNull(find(picker, "Cancel")).performClick())
@@ -659,7 +668,7 @@ class ViewerInstrumentation : Instrumentation() {
         }
     }
 
-    private fun actionWindow(activity: Activity, label: String): View =
+    internal fun actionWindow(activity: Activity, label: String): View =
         WindowInspector.getGlobalWindowViews().last { it.isShown && find(it, label) != null }.also {
             val params = it.layoutParams as WindowManager.LayoutParams
             checkCaptureProtection(activity, params.flags)
