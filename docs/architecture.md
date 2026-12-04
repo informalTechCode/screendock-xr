@@ -6,6 +6,8 @@ The Gradle app shares stock Android views and one Kotlin/native implementation a
 
 The focused Activity waits for the available capture-card list to stay stable for 1.5 seconds. It tries the sole available card or opens a first-display picker for several. The picker updates as the inventory changes. Both paths use the same Camera and USB permission flow. Each display slot has its own device, request generation, requested video mode and active session. Changing a source invalidates its pending permission result and render source before the worker releases the old stream.
 
+When several viewers need USB permission, one viewer at a time binds a local abstract socket name scoped to their Android user and build type. It holds the name until Android responds and the dialog has time to close. Other viewers retry on their inventory poll. The socket carries no data. A local process can delay the prompts by occupying the name. Android still handles consent for each app and device individually.
+
 ## Capture and display
 
 ```mermaid

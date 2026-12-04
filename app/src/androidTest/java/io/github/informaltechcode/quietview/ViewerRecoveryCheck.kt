@@ -4,6 +4,7 @@ package io.github.informaltechcode.quietview
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,12 +20,14 @@ import io.github.informaltechcode.quietview.capture.InputStatus
 import io.github.informaltechcode.quietview.capture.CaptureCardIdentity
 import io.github.informaltechcode.quietview.capture.ModePreference
 import io.github.informaltechcode.quietview.capture.ReconnectInput
+import io.github.informaltechcode.quietview.capture.UsbPromptLease
 import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.capture.connectionKey
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
+import io.github.informaltechcode.quietview.peer.peerPackages
 import io.github.informaltechcode.quietview.render.SceneView
 import io.github.informaltechcode.quietview.setups.CardModel
 import io.github.informaltechcode.quietview.setups.NamedSetup
@@ -56,7 +59,12 @@ private fun setupCard(port: Int): UsbDevice {
     }
 }
 
-internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() = mainCall {
+internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() {
+    checkVisibleAndHiddenDetach()
+    checkUsbPermissionDialogContention()
+}
+
+private fun ViewerInstrumentation.checkVisibleAndHiddenDetach() = mainCall {
     val stopping = mutableListOf<Int>()
     val inputs = InputController(targetContext, {}, stopping::add)
     try {
@@ -100,6 +108,53 @@ internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() = mainCal
         check(waiting[1] == ReconnectInput(twin, mode, mode))
     } finally {
         inputs.close()
+    }
+}
+
+private fun ViewerInstrumentation.checkUsbPermissionDialogContention() {
+    val packages = listOf(targetContext.packageName) + peerPackages(targetContext.packageName)
+    val testUser = System.nanoTime()
+    val addresses = packages.map { UsbPromptLease.address(it, testUser) }
+    check(addresses.size == 3 && addresses.distinct().size == 1)
+    val controllers = mainCall {
+        List(3) { index ->
+            InputController(targetContext, {}, {}).apply {
+                show()
+                slots[0].device = setupCard(990 + index)
+                slots[0].status = InputStatus.PERMISSION
+            }
+        }
+    }
+    val slots = controllers.map { it.slots[0] }
+    fun acquire(index: Int) = slots[index].tryAcquirePermissionLease(addresses[index])
+    try {
+        mainCall {
+            check(acquire(0) && !acquire(1) && !acquire(2))
+            val first = slots[0]
+            val action = field(controllers[0], "permissionAction") as String
+            val result = Intent(action).setPackage(targetContext.packageName).putExtra("slot", 0)
+            first.permissionIntent = PendingIntent.getBroadcast(targetContext, 0, result, PendingIntent.FLAG_IMMUTABLE)
+            val receiver = field(controllers[0], "permissions") as BroadcastReceiver
+            receiver.onReceive(targetContext, result.putExtra("generation", first.generation - 1))
+            check(first.permissionIntent != null && !acquire(1))
+            receiver.onReceive(targetContext, result.putExtra("generation", first.generation))
+            check(first.permissionIntent == null && !acquire(1)) { "Another prompt could open before SystemUI finishes" }
+        }
+        await { acquire(1) }
+        mainCall {
+            check(!acquire(2))
+            controllers[1].stop(0)
+            check(acquire(2)) { "Stopping the owner left the third requester blocked" }
+            val receiver = field(controllers[2], "events") as BroadcastReceiver
+            receiver.onReceive(targetContext, Intent(UsbManager.ACTION_USB_DEVICE_DETACHED)
+                .putExtra(UsbManager.EXTRA_DEVICE, checkNotNull(slots[2].device)))
+            check(slots[2].status == InputStatus.DETACHED && acquire(0)) { "Detach left the prompt lease held" }
+        }
+    } finally {
+        mainCall {
+            slots.forEach { it.releasePermissionRequest() }
+            controllers.forEach { it.close() }
+        }
     }
 }
 

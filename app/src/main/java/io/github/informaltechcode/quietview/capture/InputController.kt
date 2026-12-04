@@ -3,6 +3,7 @@ package io.github.informaltechcode.quietview.capture
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,7 +17,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
+import android.os.UserManager
 import android.widget.Toast
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.render.FrameAccess
@@ -78,6 +81,27 @@ class InputController(
         @Volatile var generation = 0
             internal set
         internal var permissionIntent: PendingIntent? = null
+        internal var permissionLease: UsbPromptLease? = null
+            private set
+        internal var permissionDeadline = 0L
+
+        internal fun tryAcquirePermissionLease(address: String): Boolean {
+            if (permissionLease != null) return false
+            permissionLease = UsbPromptLease.tryAcquire(address)
+            return permissionLease != null
+        }
+
+        internal fun releasePermissionRequest(afterResult: Handler? = null) {
+            permissionIntent?.cancel()
+            permissionIntent = null
+            permissionDeadline = 0L
+            val lease = permissionLease ?: return
+            permissionLease = null
+            // SystemUI can deliver the result just before its single-top dialog finishes.
+            // Capture this exact socket so a delayed close cannot release a newer request.
+            if (afterResult == null) lease.close() else afterResult.postDelayed(lease::close, 500L)
+        }
+
         internal var cardIdentity: CaptureCardIdentity? = null
         internal var verifyingReconnect: ReconnectInput? = null
         internal val worker = Executors.newSingleThreadExecutor { Thread(it, "ScreenDock XR input ${index + 1}") }
@@ -88,6 +112,10 @@ class InputController(
     private val ui = Handler(Looper.getMainLooper())
     private val sources = AtomicReferenceArray<RenderSource?>(INPUT_LIMIT)
     private val permissionAction = context.packageName + ".USB_INPUT_PERMISSION." + UUID.randomUUID()
+    private val permissionAddress = Process.myUserHandle().let { user ->
+        val serial = context.getSystemService(UserManager::class.java)?.getSerialNumberForUser(user)
+        UsbPromptLease.address(context.packageName, serial?.takeIf { it >= 0 } ?: user.hashCode().toLong())
+    }
     private val warned = mutableSetOf<String>()
     private val paused = mutableMapOf<Int, ResumeInput>()
     private val disconnected = mutableMapOf<Int, ReconnectInput>()
@@ -109,10 +137,10 @@ class InputController(
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != permissionAction || !visible) return
             val slot = slots.getOrNull(intent.getIntExtra("slot", -1)) ?: return
-            if (slot.generation != intent.getIntExtra("generation", -1) || slot.status != InputStatus.PERMISSION) return
+            if (slot.generation != intent.getIntExtra("generation", -1) || slot.status != InputStatus.PERMISSION ||
+                slot.permissionIntent == null) return
             val device = slot.device ?: return
-            slot.permissionIntent?.cancel()
-            slot.permissionIntent = null
+            slot.releasePermissionRequest(afterResult = ui)
             if (stillGranted(device)) openGranted(slot, device)
             else stopUnavailable(slot, device)
         }
@@ -197,7 +225,9 @@ class InputController(
 
     private fun resumeInput(slot: Slot): ResumeInput? {
         if (slot.status != InputStatus.ACTIVE && slot.status != InputStatus.OPENING && slot.status != InputStatus.PERMISSION) return null
-        return currentAssignment(slot)
+        val assignment = currentAssignment(slot) ?: return null
+        return if (slot.status == InputStatus.PERMISSION && slot.permissionIntent == null)
+            assignment.copy(queuedPermission = true) else assignment
     }
 
     private fun currentAssignment(slot: Slot): ResumeInput? {
@@ -276,20 +306,50 @@ class InputController(
             openGranted(slot, device)
         } else {
             slot.status = InputStatus.PERMISSION
+            pollPermission(slot, device)
+            changed()
+        }
+    }
+
+    private fun pollPermission(slot: Slot, device: UsbDevice) {
+        val manager = usb ?: return
+        if (!visible || !cameraAllowed() || !connected(device)) {
+            stopUnavailable(slot, device)
+            return
+        }
+        if (manager.hasPermission(device)) {
+            slot.releasePermissionRequest(afterResult = ui)
+            slot.detail = null
+            openGranted(slot, device)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (slot.permissionIntent != null) {
+            // Foreground focus has returned when our Android dialog is gone. A silent return
+            // ends this attempt; queuing the same request again could override a denial.
+            if (now >= slot.permissionDeadline && (context as? Activity)?.hasWindowFocus() == true) {
+                slot.releasePermissionRequest(afterResult = ui)
+                stopUnavailable(slot, device)
+                setupNotice(slot.index, "Android did not return a USB access result. Select the input to try again.")
+            }
+            return
+        }
+        if (!slot.tryAcquirePermissionLease(permissionAddress)) {
+            slot.detail = "Waiting for another viewer’s USB access prompt"
+            return
+        }
+        slot.detail = null
+        try {
             val intent = Intent(permissionAction).setPackage(context.packageName)
-                .putExtra("slot", index).putExtra("generation", slot.generation)
-            // The result only wakes this slot. Recheck Android's actual grant and the current attachment.
-            val pending = PendingIntent.getBroadcast(context, index, intent,
+                .putExtra("slot", slot.index).putExtra("generation", slot.generation)
+            val pending = PendingIntent.getBroadcast(context, slot.index, intent,
                 PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
             slot.permissionIntent = pending
-            try {
-                usb?.requestPermission(device, pending)
-            } catch (_: SecurityException) {
-                pending.cancel()
-                slot.permissionIntent = null
-                stopUnavailable(slot, device)
-            }
-            changed()
+            slot.permissionDeadline = now + 30_000L
+            manager.requestPermission(device, pending)
+        } catch (_: RuntimeException) {
+            slot.releasePermissionRequest()
+            stopUnavailable(slot, device)
         }
     }
 
@@ -335,8 +395,7 @@ class InputController(
         slot.verifyingReconnect = null
         slot.generation++
         ui.removeCallbacksAndMessages(slot)
-        slot.permissionIntent?.cancel()
-        slot.permissionIntent = null
+        slot.releasePermissionRequest()
         slot.trial = null
         slot.trialMessage = null
         slot.awaitingFirstFrame = null
@@ -388,6 +447,10 @@ class InputController(
                     slot.descriptorChoice = null
                     slot.requireExactMode = false
                     if (stillGranted(device)) openGranted(slot, device, resuming = true)
+                    else if (resume.queuedPermission && cameraAllowed()) {
+                        slot.status = InputStatus.PERMISSION
+                        pollPermission(slot, device)
+                    }
                     else if (waiting != null) waitForReconnect(slot, waiting)
                     else stopUnavailable(slot, device)
                 }
@@ -408,6 +471,7 @@ class InputController(
             when {
                 devices.none { it.connectionKey == device.connectionKey } ||
                     play?.failureCode == 19 || play?.failureCode == 108 -> detach(slot)
+                visible && slot.status == InputStatus.PERMISSION -> pollPermission(slot, device)
                 slot.play != null && !stillGranted(device) -> stop(slot.index, InputStatus.DENIED)
                 slot.play?.let { play -> slot.trial?.needsRollback(SystemClock.elapsedRealtime(),
                     play.hasDecodedFrame(), play.failure != null) } == true -> restoreMode(slot.index, automatic = true)
@@ -705,6 +769,7 @@ private data class ResumeInput(
     val mode: ModePreference?,
     val identity: CaptureCardIdentity? = null,
     val verifying: ReconnectInput? = null,
+    val queuedPermission: Boolean = false,
 ) {
     fun reconnect() = identity?.let { ReconnectInput(it, preference, mode) }
 
