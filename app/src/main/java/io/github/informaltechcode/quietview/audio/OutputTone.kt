@@ -5,7 +5,6 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioRouting
 import android.media.AudioTrack
 import android.os.Handler
 import kotlin.math.PI
@@ -25,7 +24,6 @@ internal fun testToneSamples(rate: Int = 48_000): ShortArray {
 internal class OutputTone(context: Context, private val attributes: AudioAttributes, private val ui: Handler) {
     private var track: AudioTrack? = null
     private val focus = ViewerAudioFocus(context, attributes, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-    private var routing: AudioRouting.OnRoutingChangedListener? = null
     private var generation = 0
     val playing get() = track != null
     var status = ""
@@ -57,21 +55,8 @@ internal class OutputTone(context: Context, private val attributes: AudioAttribu
                     .setSampleRate(48_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(samples.size * 2).build()
             track = player
-            var routeId: Int? = null
-            val listener = AudioRouting.OnRoutingChangedListener {
-                if (generation == epoch) {
-                    val current = it.routedDevice?.id
-                    if (routeId != null && current != routeId) {
-                        stop()
-                        status = "Test tone stopped after output change"
-                    } else routeId = current
-                }
-            }
-            routing = listener
-            player.addOnRoutingChangedListener(listener, ui)
             check(player.write(samples, 0, samples.size) == samples.size)
             player.play()
-            routeId = player.routedDevice?.id
             status = "Playing test tone"
             ui.postDelayed({
                 if (generation == epoch) {
@@ -89,12 +74,10 @@ internal class OutputTone(context: Context, private val attributes: AudioAttribu
     fun stop(reason: String = "") {
         generation++
         track?.let { player ->
-            routing?.let(player::removeOnRoutingChangedListener)
             try { player.pause() } catch (_: IllegalStateException) { /* Failed initialization. */ }
             player.release()
         }
         track = null
-        routing = null
         focus.close()
         status = reason
     }

@@ -65,12 +65,19 @@ object UacCapture {
     }
 }
 
+internal interface PcmInput {
+    val mode: AudioMode
+    fun read(destination: ByteArray): Int
+    fun checkAccess(force: Boolean = false)
+    fun stallReason(): String
+}
+
 class UacSession internal constructor(
     private var handle: Long,
-    val mode: AudioMode,
+    override val mode: AudioMode,
     val kernelHandoff: Boolean,
     private val permission: () -> Boolean,
-) : Closeable {
+) : Closeable, PcmInput {
     private val time = LongArray(1)
     private var checkAtNanos = 0L
     private var firstReadNanos = 0L
@@ -81,7 +88,7 @@ class UacSession internal constructor(
         private set
 
     /** The returned bytes are little-endian PCM. The caller owns and clears its sample buffer. */
-    @Synchronized fun read(destination: ByteArray): Int {
+    @Synchronized override fun read(destination: ByteArray): Int {
         require(destination.size >= mode.minimumReadBytes)
         if (handle == 0L) return 0
         checkAccess()
@@ -208,7 +215,7 @@ class UacSession internal constructor(
         return NativePcm.readAudio(handle, destination, time)
     }
 
-    internal fun stallReason(): String {
+    override fun stallReason(): String {
         recordRecovery("timeout", 110, -1, "stopped")
         return gapDetail?.let { "selected USB audio stalled. $it" } ?: "selected USB audio stalled"
     }
@@ -229,7 +236,7 @@ class UacSession internal constructor(
         }
     }
 
-    internal fun checkAccess(force: Boolean = false) {
+    override fun checkAccess(force: Boolean) {
         val now = System.nanoTime()
         if (!force && now < checkAtNanos) return
         // On Android versions with microphone privacy, USB permission for audio-capture devices

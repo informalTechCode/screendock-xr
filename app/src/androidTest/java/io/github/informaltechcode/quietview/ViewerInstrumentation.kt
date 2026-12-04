@@ -140,6 +140,10 @@ class ViewerInstrumentation : Instrumentation() {
                     checks.add("systemCaptureOfSyntheticFeed" to ::checkScreenRecording)
                 }
                 checks.add("mixedPlaybackKeepsExternalAudioFocus" to ::checkMixedAudioFocus)
+                checks.add("mediaOutputRecovery" to { checkMediaOutputRecovery() })
+                if (testPrefix == "scrcpyMediaRoute") {
+                    checks.add("scrcpyMediaRoute" to { checkMediaOutputRecovery(holdForScrcpy = true) })
+                }
                 checks.add("glassesAudioRetryWithoutCapture" to ::glassesAudioRetryWithoutCapture)
                 checks.add("glassesAudioRetryWaitsForReleasedCapture" to ::checkGlassesAudioRetryPause)
                 checks.add("glassesAudioRetryReplacesOutput" to ::checkGlassesAudioReplacement)
