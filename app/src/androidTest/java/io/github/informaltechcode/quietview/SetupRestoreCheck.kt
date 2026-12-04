@@ -94,7 +94,8 @@ internal fun ViewerInstrumentation.checkRestoredViewers(
         ViewerPairing(activity, inputs, layout, ViewerDialogs(activity), home = { true }, visible = { true },
             tiled = { tiled }, desiredAudio = { audible }, playingAudio = { null },
             setAudio = { audible = it }, setLayout = { tiled = it.tiled },
-            requestCamera = { error("Synthetic missing sources need no grant") }, redraw = {})
+            requestCamera = { error("Synthetic missing sources need no grant") }, redraw = {},
+            afterInputRelease = { ready -> inputs.afterReleases(ready = ready) })
     }
     fun selectedAudio() = ViewerSetup.decode(companion.snapshot()).audioSlot
     var savedPairId: String? = null

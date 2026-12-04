@@ -100,6 +100,7 @@ int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, Us
 
     pipe->interface_id = interface_id;
     pipe->original_control_interface = -1;
+    pipe->claimed_control_interface = -1;
     pipe->reprobe_control = reprobe_control ? handoff : UsbHandoff::None;
     if (ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &pipe->interface_id) < 0) {
         const int error = errno;
@@ -108,6 +109,22 @@ int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, Us
         if (handoff_result < 0) return handoff_result;
     }
     pipe->claimed = true;
+    return 0;
+}
+
+int usb_claim_audio_clock(UsbPipe* pipe, int control_interface) {
+    if (ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &control_interface) < 0) {
+        const int error = errno;
+        if (error != EBUSY || pipe->reprobe_control != UsbHandoff::AudioStreaming) return -error;
+        usbdevfs_getdriver owner{};
+        if (get_driver(pipe->fd, control_interface, &owner) != 0 || !driver_matches(owner, kAudioDriver)) return -EBUSY;
+        // A validated capture-only UAC2 function can retain its clock interface in snd-usb-audio
+        // after the stream is claimed. The atomic driver check also protects a newly arrived owner.
+        pipe->original_control_interface = control_interface;
+        const int result = claim_from_driver(pipe->fd, control_interface, kAudioDriver);
+        if (result < 0) return result;
+    }
+    pipe->claimed_control_interface = control_interface;
     return 0;
 }
 
@@ -223,11 +240,13 @@ void usb_close(UsbPipe* pipe) {
         usb_quiesce(pipe);
         if (pipe->claimed) {
             if (pipe->alternate != 0) usb_alternate(pipe, 0);
-            const bool control_held = prepare_control_reprobe(pipe);
+            int held_control = pipe->claimed_control_interface;
+            if (held_control < 0 && prepare_control_reprobe(pipe)) held_control = pipe->original_control_interface;
             ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &pipe->interface_id);
-            if (control_held) ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &pipe->original_control_interface);
+            if (held_control >= 0) ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &held_control);
+            if (pipe->kernel_handoff) reconnect_kernel(pipe);
+            else reconnect_if_unbound(pipe->fd, pipe->original_control_interface);
         }
-        if (pipe->kernel_handoff) reconnect_kernel(pipe);
         close(pipe->fd);
         pipe->fd = -1;
     }

@@ -72,10 +72,7 @@ internal fun ViewerInstrumentation.checkHeadRecenter(mode: String) {
             store.update(previous.copy(x = -.27f, y = .31f))
             workspace.toggle()
         }
-        await {
-            workspace.active && scene.keyEntity !== scene.mainPanelEntity && field(workspace, "enteringFullSpace") == false &&
-                SystemClock.uptimeMillis() >= (field(workspace, "entryRecommendationDeadline") as Long)
-        }
+        await { workspace.active && scene.keyEntity !== scene.mainPanelEntity }
         val tracker = field(workspace, "headTracking") as RecenterHeadTracking
         fun sample(): Pose? {
             val result = CompletableFuture<Pose?>()
@@ -102,20 +99,25 @@ internal fun ViewerInstrumentation.checkHeadRecenter(mode: String) {
         val panels = field(workspace, "panels") as Map<*, *>
         val panel = field(checkNotNull(panels[0]), "entity") as PanelEntity
         fun centered(target: Pose): Boolean {
-            val actual = panel.getPose(Space.ACTIVITY)
+            val actual = checkNotNull(scene.keyEntity).getPose(Space.ACTIVITY)
             return (actual.translation - target.translation).length < .08f && abs(actual.rotation.dot(target.rotation)) > .997f
         }
         mainCall {
             check(store[0].x == -.27f && store[0].y == .31f) { "Entry must preserve the custom placement" }
             listener.accept(SpaceChangeEvent(systemCenter, 1f))
         }
-        await { centered(expected) && store[0].x == 0f && store[0].y == 0f }
+        await { centered(expected) && store[0].x == -.27f && store[0].y == .31f }
         check(("head tracking unavailable" in workspace.status) == (mode == "unavailable"))
         mainCall { setEnabled.invoke(activity, false) }
         check(sample() == null)
         val disabledCenter = Pose(Vector3(.4f, -.36f, -1.2f))
         mainCall { listener.accept(SpaceChangeEvent(disabledCenter, 1f)) }
         await { centered(disabledCenter) }
+        mainCall { check(workspace.recenter()) }
+        await {
+            store[0].x == 0f && store[0].y == 0f &&
+                (panel.getPose(Space.ACTIVITY).translation - disabledCenter.translation).length < .08f
+        }
     } finally {
         mainCall {
             setEnabled.invoke(activity, previousSetting)

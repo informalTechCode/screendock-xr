@@ -180,6 +180,24 @@ class CaptureTest {
         assertEquals(rawHd, preferredStartupFallback(rawHd.copy(format = VideoFormat.MJPEG, width = 1280, height = 720), rawHd))
     }
 
+    @Test fun noPictureOnTheHighResolutionRetryStillTriesBothFullHdFormats() {
+        val base = UvcDescriptors.parse(videoConfiguration(), 1).first()
+        val raw4k = base.copy(format = VideoFormat.YUY2, width = 3840, height = 2160)
+        val rawHd = raw4k.copy(width = 1920, height = 1080)
+        val jpeg4k = raw4k.copy(format = VideoFormat.MJPEG)
+        val jpegHd = rawHd.copy(format = VideoFormat.MJPEG)
+        val choices = listOf(raw4k, rawHd, jpeg4k, jpegHd)
+        val retry = requireNotNull(StartupAttempt(raw4k).next(choices, USB_BANDWIDTH_ERROR))
+        assertEquals(jpeg4k, retry.mode)
+        val downshift = requireNotNull(retry.next(choices, 110))
+        assertEquals(rawHd, downshift.mode)
+        assertEquals(listOf(rawHd, jpegHd), downshift.available(choices))
+        val last = requireNotNull(downshift.next(choices, USB_BANDWIDTH_ERROR))
+        assertEquals(jpegHd, last.mode)
+        assertNull(last.next(choices, USB_BANDWIDTH_ERROR))
+        assertNull(retry.next(choices, 16))
+    }
+
     @Test fun automaticPrefersNominalThirtyThenUsesAdvertisedRatesInTheWinningFormat() {
         val mode = UvcDescriptors.parse(videoConfiguration(), 1).single { it.format == VideoFormat.YUY2 }
         fun checkIntervals(expected: Int, vararg intervals: Int) {

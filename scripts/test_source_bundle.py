@@ -9,7 +9,9 @@ import unittest
 from unittest.mock import patch
 
 from source_bundle import write_bundle
-from verify_repository import project_archive, project_files, published_source_path, release_commit, verify_source_bundle
+from verify_repository import (
+    project_archive, project_files, published_source_path, release_commit, verify_extracted_sources, verify_source_bundle,
+)
 
 
 class SourceBundleTest(unittest.TestCase):
@@ -68,3 +70,18 @@ class SourceBundleTest(unittest.TestCase):
         self.assertEqual(["viewer.kt"], project_files(extracted))
         with self.assertRaisesRegex(ValueError, "Git checkout"):
             release_commit(extracted)
+
+    def test_extracted_release_requires_its_published_sources(self):
+        extracted = self.root.parent / "extracted"
+        extracted.mkdir()
+        data = b"published source"
+        entry = {"coordinate": "group:artifact:1", "source_archive": "https://dl.google.com/test-sources.jar",
+                 "source_sha256": hashlib.sha256(data).hexdigest()}
+        with self.assertRaisesRegex(ValueError, "Missing bundled runtime sources"):
+            verify_extracted_sources(extracted, [entry])
+        source = extracted / published_source_path(entry)
+        source.parent.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "differ from the dependency inventory"):
+            verify_extracted_sources(extracted, [entry])
+        source.write_bytes(data)
+        verify_extracted_sources(extracted, [entry])

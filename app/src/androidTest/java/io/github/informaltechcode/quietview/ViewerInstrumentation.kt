@@ -122,10 +122,16 @@ class ViewerInstrumentation : Instrumentation() {
             })
         } else if (selectedCase == null) {
             checks.add("peerRestoreCancellation" to ::checkPeerRestoreCancellation)
+            checks.add("sharedRestoreDecision" to ::checkSharedRestoreDecision)
             checks.add("viewerLaunchAndFiveDisplayControls" to ::controller)
             checks.add("developerToolsAndHelp" to ::developerToolsAndHelp)
             checks.add("fiveTexturesAndStereo" to ::compositor)
             checks.add("capturePickerTracksAttachedCards" to ::capturePickerTracksAttachedCards)
+            if (Build.HARDWARE in setOf("ranchu", "goldfish") &&
+                !targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
+                checks.add("setupPreviewRechecksHotplug" to ::checkSetupHotplug)
+                checks.add("viewerStateRecovery" to ::checkViewerStateRecovery)
+            }
             checks.add("resumeSelectedCaptureAssignments" to ::resumeSelectedCaptureAssignments)
             checks.add("savedDisplayLayoutUpgrade" to ::savedDisplayLayoutUpgrade)
             if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
@@ -745,7 +751,9 @@ class ViewerInstrumentation : Instrumentation() {
                 mainPanel = (field(workspace, "session") as Session).scene.mainPanelEntity
                 workspace.preferHomeAspectRatio(16f / 9f)
                 check(abs((field(workspace, "homeAspectRatio") as Float) - 16f / 9f) < .001f)
-                workspace.preferHomeAspectRatio(null)
+                check(controller.slots.all { it.play == null })
+                @Suppress("UNCHECKED_CAST")
+                (field(controller, "changed") as () -> Unit)()
                 check((field(workspace, "homeAspectRatio") as Float) <= 0f)
                 workspace.toggle()
             }

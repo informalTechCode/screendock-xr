@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+package io.github.informaltechcode.quietview
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbConfiguration
+import android.hardware.usb.UsbDevice
+import android.os.Binder
+import android.os.Bundle
+import android.os.Parcel
+import android.view.ViewGroup
+import io.github.informaltechcode.quietview.capture.InputController
+import io.github.informaltechcode.quietview.capture.connectionKey
+import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
+import io.github.informaltechcode.quietview.geometry.LayoutStore
+import io.github.informaltechcode.quietview.geometry.Plane
+import io.github.informaltechcode.quietview.geometry.Size
+import io.github.informaltechcode.quietview.render.SceneView
+import io.github.informaltechcode.quietview.setups.CardModel
+import io.github.informaltechcode.quietview.setups.NamedSetup
+import io.github.informaltechcode.quietview.setups.SavedInput
+import io.github.informaltechcode.quietview.setups.SetupLibrary
+import io.github.informaltechcode.quietview.setups.ViewerSetup
+import java.util.UUID
+import kotlin.math.abs
+import org.json.JSONObject
+
+// UsbDevice has a public parcel creator but no public constructor. Only identity is used by the preview.
+private fun setupCard(port: Int): UsbDevice {
+    val parcel = Parcel.obtain()
+    try {
+        parcel.writeString("/dev/bus/usb/001/$port")
+        parcel.writeInt(0x1234)
+        parcel.writeInt(0x5678)
+        repeat(3) { parcel.writeInt(0) } // class, subclass, protocol
+        parcel.writeString("Fixture")
+        parcel.writeString("Card $port")
+        parcel.writeString("1.0")
+        parcel.writeStrongBinder(Binder())
+        parcel.writeParcelableArray(emptyArray<UsbConfiguration>(), 0)
+        repeat(5) { parcel.writeInt(0) } // Android's optional audio, MIDI and video capabilities
+        parcel.setDataPosition(0)
+        return UsbDevice.CREATOR.createFromParcel(parcel)
+    } finally {
+        parcel.recycle()
+    }
+}
+
+internal fun ViewerInstrumentation.checkSetupHotplug() {
+    val activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val dialogs = mainCall { ViewerDialogs(activity) }
+    try {
+        mainCall {
+            val first = setupCard(11)
+            val second = setupCard(12)
+            val model = CardModel(first.vendorId, first.productId, "Card", false)
+            val setup = ViewerSetup(listOf(SavedInput(Plane(0), model, null)), null, false)
+            val named = NamedSetup(UUID.randomUUID().toString(), "Hot-plug fixture", setup)
+            var available = emptyList<UsbDevice>()
+            var applied: JSONObject? = null
+            val menus = SetupMenus(dialogs, SetupLibrary(activity), emptyList(), activity.packageName,
+                { true }, { true }, { setup }, { available }, { it.productName.orEmpty() }, { local, _ -> applied = local })
+            fun preview() = SetupMenus::class.java.getDeclaredMethod("preview", NamedSetup::class.java)
+                .apply { isAccessible = true }.invoke(menus, named)
+            fun panel() = (field(dialogs, "current") as AlertDialog).window!!.decorView
+            fun load() = checkNotNull(find(panel(), "Load setup"))
+
+            preview()
+            check(find(panel(), "Display 1 · Missing · Card") != null)
+            available = listOf(first)
+            check(load().performClick() && applied == null)
+            check(find(panel(), "Display 1 · Card 11") != null)
+            check(load().performClick())
+            check(applied?.getJSONObject("keys")?.getString("0") == first.connectionKey)
+
+            applied = null
+            preview()
+            check(find(panel(), "Display 1 · Card 11") != null)
+            available = listOf(first, second)
+            check(load().performClick() && applied == null)
+            check(find(panel(), "Display 1 · Choose which card") != null && !load().isEnabled)
+        }
+    } finally {
+        mainCall { dialogs.dismissCurrent(); activity.finish() }
+    }
+}
+
+internal fun ViewerInstrumentation.checkViewerStateRecovery() {
+    var activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val initialLayout = mainCall { field(activity, "layout") as LayoutStore }
+    val visible = mainCall { initialLayout.visible }
+    val planes = mainCall { (0 until INPUT_LIMIT).map(initialLayout::get) }
+    val monitor = addMonitor(ViewerActivity::class.java.name, null, false)
+    try {
+        val selection = 1 to "/dev/bus/usb/001/missing/4660/22136"
+        mainCall {
+            check((field(activity, "inputs") as InputController).devices.isEmpty())
+            initialLayout.replace(listOf(Plane(0), Plane(1, size = Size(1.5f, 1f), locked = true)))
+            activity.javaClass.getDeclaredField("pending").apply { isAccessible = true }.set(activity, selection)
+            val state = Bundle()
+            callActivityOnSaveInstanceState(activity, state)
+            check(state.getInt("pendingCameraSlot", -1) == selection.first && state.getString("pendingCameraCard") == selection.second)
+            activity.recreate()
+        }
+        val old = activity
+        activity = checkNotNull(waitForMonitorWithTimeout(monitor, 10_000)) { "Viewer activity did not recreate" }
+        check(activity !== old)
+        waitForIdleSync()
+        mainCall {
+            if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                val picker = field(activity, "captureDialog") as AlertDialog
+                check(picker.window?.attributes?.title == "Capture for Display 2")
+                picker.dismiss()
+            } else {
+                check(field(activity, "pending") == selection)
+            }
+            activity.javaClass.getDeclaredField("pending").apply { isAccessible = true }.set(activity, null)
+            checkLockedSteppers(activity)
+        }
+
+        val scene = mainCall { field(activity, "preview") as SceneView }
+        await { field(scene, "worker")?.let { field(it, "presented") == true } == true }
+        mainCall {
+            val parent = scene.parent as ViewGroup
+            val index = parent.indexOfChild(scene)
+            val params = scene.layoutParams
+            @Suppress("UNCHECKED_CAST")
+            (field(scene, "onFailure") as () -> Unit)()
+            check(field(activity, "renderFailed") == true)
+            parent.removeView(scene)
+            parent.addView(scene, index, params)
+        }
+        await { field(activity, "renderFailed") == false }
+    } finally {
+        removeMonitor(monitor)
+        mainCall {
+            val layout = field(activity, "layout") as LayoutStore
+            layout.replace(visible)
+            layout.update(planes)
+            activity.finish()
+        }
+    }
+}
+
+private fun ViewerInstrumentation.checkLockedSteppers(activity: Activity) {
+    val layout = field(activity, "layout") as LayoutStore
+    activity.javaClass.getDeclaredMethod("editPlane", Int::class.javaPrimitiveType).apply { isAccessible = true }
+        .invoke(activity, 1)
+    val dialog = actionWindow(activity, "Done")
+    try {
+        val before = layout[1].size
+        for (label in listOf("Width Larger", "Height Smaller")) {
+            val previous = layout[1].size
+            val button = views(dialog).single { it.contentDescription == label }
+            check(button.performClick())
+            val size = layout[1].size
+            check(size != previous && abs(size.width / size.height - before.width / before.height) < .001f)
+        }
+    } finally {
+        checkNotNull(find(dialog, "Done")).performClick()
+    }
+}

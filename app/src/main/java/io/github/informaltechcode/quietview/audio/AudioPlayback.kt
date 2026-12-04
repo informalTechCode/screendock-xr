@@ -427,8 +427,7 @@ class AudioPlayback(
                         break
                     }
                     val track = playback.track
-                    val played = track.playbackHeadPosition.toLong() and 0xffffffffL
-                    val queued = (submitted - played).coerceIn(0L, (queueTarget * 5).toLong())
+                    val queued = queuedTrackFrames(submitted, track.playbackHeadPosition).coerceAtMost(queueTarget * 5)
                     val extraMs = if (preferLipSync) (lastVideoLead ?: 0).coerceIn(0, 25) else 0
                     val target = queueTarget + extraMs * track.sampleRate / 1_000
                     val desired = ((queued - target) * 0.000003).coerceIn(-.001, .001)
@@ -438,9 +437,13 @@ class AudioPlayback(
                     receivedPcm = true
                     if (resampler.signalInLastBlock) lastSignal = now
                     if (converted > 0) {
-                        val written = track.write(samples, 0, converted, AudioTrack.WRITE_NON_BLOCKING)
-                        if (written < 0) {
-                            end(epoch, "Muted · audio output lost")
+                        val written = writeStereoBlock(converted, track.sampleRate, { generation.get() == epoch }) { offset, remaining ->
+                            source.checkAccess()
+                            track.write(samples, offset, remaining, AudioTrack.WRITE_NON_BLOCKING)
+                        }
+                        if (generation.get() != epoch) break
+                        if (written != converted) {
+                            end(epoch, "Muted · audio output stopped accepting samples")
                             break
                         }
                         submitted += written / 2
@@ -512,6 +515,24 @@ class AudioPlayback(
         context.unregisterReceiver(events)
         worker.shutdown()
     }
+}
+
+/** The outstanding queue is tiny relative to half a 32-bit AudioTrack counter cycle. */
+internal fun queuedTrackFrames(submitted: Long, playbackHead: Int): Int = (submitted.toInt() - playbackHead).coerceAtLeast(0)
+
+/** Finish this stereo block before reusing its sample buffer. Bound backpressure and observe mute between retries. */
+internal inline fun writeStereoBlock(samples: Int, rate: Int, active: () -> Boolean, write: (Int, Int) -> Int): Int {
+    val deadline = System.nanoTime() + samples.toLong() * 500_000_000L / rate + 100_000_000L
+    var offset = 0
+    while (offset < samples && active()) {
+        val remaining = samples - offset
+        val accepted = write(offset, remaining)
+        if (accepted !in 0..remaining) break
+        offset += accepted
+        if (offset < samples && System.nanoTime() >= deadline) break
+        if (accepted == 0) Thread.sleep(2)
+    }
+    return offset
 }
 
 /** Streaming PCM interpolation, with a bounded correction for slow USB/output clock drift. */

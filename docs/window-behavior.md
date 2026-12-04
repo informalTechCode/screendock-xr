@@ -20,7 +20,7 @@ On the picture itself, click or pinch once to open that display’s settings. Pr
 
 The Full Space controller has its own move and resize handles. Resizing it enlarges its text, buttons and settings dialogs together. **Back** returns to Home Space even with settings open. **Done** closes settings and keeps the workspace open.
 
-In Aura Full Space, hold the glasses’ centering button or choose **Display settings → Recenter** to arrange the live displays in display-number order. With an odd number of displays the middle picture is centered. With two or four, the gap between the middle pictures is centered. The controller sits below the row, closer to you. Re-entering Full Space preserves the displays’ relative placements. [Android XR scene centering](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/Scene)
+In Aura Full Space, hold the glasses’ centering button to bring the workspace back with each panel at its saved position, depth and angle. Re-entering Full Space also preserves these placements. Choose **Display settings → Recenter** to arrange and save a new row in display-number order. With an odd number of displays the middle picture is centered. With two or four, the gap between the middle pictures is centered. The controller sits below the row, closer to you. [Android XR scene centering](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/Scene)
 
 To center on the direction your head is pointing, turn on **Controls → Application settings → Use head direction to recenter** and allow head tracking for that viewer. Look at the desired spot and press Recenter. The row stays there as you look around. With this setting off or a head pose unavailable, ScreenDock uses Android XR’s recommended center.
 

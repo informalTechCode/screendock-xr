@@ -27,6 +27,7 @@ struct UsbPipe {
     int request_count;
     int request_bytes;
     int original_control_interface;
+    int claimed_control_interface;
     bool claimed;
     bool scrub;
     bool kernel_handoff;
@@ -36,6 +37,7 @@ struct UsbPipe {
 
 int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, UsbHandoff handoff,
               bool reprobe_control = false);
+int usb_claim_audio_clock(UsbPipe* pipe, int control_interface);
 int usb_alternate(UsbPipe* pipe, int alternate);
 int usb_control(const UsbPipe* pipe, int type, int request, int value, int index,
                 void* bytes, int length);

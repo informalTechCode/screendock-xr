@@ -2,7 +2,7 @@
 package io.github.informaltechcode.quietview.tracking
 
 /** One control connection. A mode change needs an acknowledgement followed by an independent input query. */
-internal class AuraInputControl(val session: Int, private val changed: () -> Unit) {
+internal class AuraInputControl(private val attached: () -> Boolean, private val changed: () -> Unit) {
     private enum class Phase { QUEUED, AWAITING_ACK, AWAITING_READBACK }
     data class Command(val bytes: ByteArray, val writesInput: Boolean)
 
@@ -55,6 +55,8 @@ internal class AuraInputControl(val session: Int, private val changed: () -> Uni
     @Synchronized fun awaitingReply(now: Long) = !closed && phase != Phase.QUEUED && now < replyDeadline
 
     @Synchronized fun available() = !closed && inputIdentified
+
+    fun canRestoreDisplay() = available() && attached()
 
     @Synchronized fun reply(command: Int, frames: AuraFrames, now: Long) {
         if (!awaitingReply(now)) return

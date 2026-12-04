@@ -199,6 +199,7 @@ internal class DeviceTicks(private val wrapsAt32Bits: Boolean) {
     private var validAt = 0L
 
     fun advance(value: Long, nowNanos: Long): Long? {
+        if (value == tick) return null
         val first = tick == -1L || nowNanos - validAt > PoseTimeline.STALE_NANOS
         val delta = when {
             first -> 0L

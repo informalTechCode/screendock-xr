@@ -5,7 +5,6 @@
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
 
 namespace {
 constexpr int kPackets = 8;
@@ -20,7 +19,6 @@ struct Audio {
     int rate;
     int previous_rate;
     int sample_frame;
-    bool control_claimed;
     bool rate_changed;
     int64_t last_data;
     unsigned char* output;
@@ -53,7 +51,6 @@ int get_clock_rate(const Audio* stream, int clock) {
 void close_audio(Audio* stream) {
     usb_quiesce(&stream->pipe);
     if (stream->rate_changed) set_rate(stream, stream->previous_rate);
-    if (stream->control_claimed) ioctl(stream->pipe.fd, USBDEVFS_RELEASEINTERFACE, &stream->control_interface);
     usb_close(&stream->pipe);
     if (stream->output != nullptr) {
         clear_sensitive_bytes(stream->output, kMaxPacketBytes * kPackets);
@@ -68,9 +65,8 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
     stream->control_interface = control_interface;
     int status = 0;
     if (clock != 0 && control_interface != stream->pipe.interface_id) {
-        status = ioctl(stream->pipe.fd, USBDEVFS_CLAIMINTERFACE, &stream->control_interface);
-        if (status < 0) return -errno;
-        stream->control_claimed = true;
+        status = usb_claim_audio_clock(&stream->pipe, control_interface);
+        if (status < 0) return status;
     }
     if (clock != 0) {
         rate = get_clock_rate(stream, clock);
@@ -79,12 +75,16 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
     stream->rate = rate;
 
     const int speed = usb_speed(&stream->pipe);
+    int packets = kPackets;
     if (speed >= 2) {
         // USB Full Speed services an isochronous endpoint in frames. High Speed and SuperSpeed
         // use microframes. Keep bandwidth checks optional if the kernel cannot establish speed.
         const int64_t interval_us = (speed == 2 ? 1000 : 125) << (interval - 1);
         const int64_t frames = (rate * interval_us + 999999) / 1000000;
         if (frames * stream->sample_frame > packet_bytes) return -ENOSPC;
+        // Deliver roughly 8 ms or less per completion when possible, including long-interval cards.
+        const int per_batch = static_cast<int>(8000 / interval_us);
+        if (per_batch < packets) packets = per_batch > 0 ? per_batch : 1;
     }
     status = usb_alternate(&stream->pipe, alternate);
     if (status < 0) return status;
@@ -101,7 +101,7 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
     }
     stream->output = static_cast<unsigned char*>(malloc(kMaxPacketBytes * kPackets));
     if (stream->output == nullptr) return -ENOMEM;
-    return usb_prepare(&stream->pipe, endpoint, packet_bytes, kPackets, 4);
+    return usb_prepare(&stream->pipe, endpoint, packet_bytes, packets, 4);
 }
 
 Audio* from_handle(jlong handle) { return reinterpret_cast<Audio*>(handle); }
@@ -139,7 +139,8 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_audioRate(JNIEnv*, j
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_informaltechcode_quietview_capture_NativePcm_audioKernelHandoff(JNIEnv*, jobject, jlong handle) {
-    return from_handle(handle)->pipe.kernel_handoff;
+    const auto& pipe = from_handle(handle)->pipe;
+    return pipe.kernel_handoff || pipe.original_control_interface >= 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -162,7 +163,7 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
     const auto* urb = request->urb;
     int bytes = 0;
     if (urb->status == 0) {
-        for (int index = 0; index < kPackets; ++index) {
+        for (int index = 0; index < pipe->packets_per_request; ++index) {
             const auto& packet = urb->iso_frame_desc[index];
             if (packet.status != 0 || packet.actual_length == 0 ||
                 packet.actual_length > static_cast<unsigned>(pipe->packet_bytes) ||

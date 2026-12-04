@@ -130,10 +130,16 @@ def verify_static():
             require(not re.search(r"SPDX-License-Identifier:\s*(?:A?GPL|LGPL)", source),
                     f"Unapproved license in {path}")
     entries = inventory()["jvm"]
-    if not (ROOT / ".git").exists() and (ROOT / SOURCE_DIR).exists():
-        expected = {published_source_path(entry): entry["source_sha256"] for entry in entries}
-        actual = {p.relative_to(ROOT).as_posix(): sha256(p) for p in (ROOT / SOURCE_DIR).rglob("*") if p.is_file()}
-        require(actual == expected, "Bundled runtime sources differ from the dependency inventory")
+    if not (ROOT / ".git").exists():
+        verify_extracted_sources(ROOT, entries)
+
+
+def verify_extracted_sources(root, entries):
+    directory = root / SOURCE_DIR
+    require(directory.is_dir(), f"Missing bundled runtime sources: {SOURCE_DIR}")
+    expected = {published_source_path(entry): entry["source_sha256"] for entry in entries}
+    actual = {p.relative_to(root).as_posix(): sha256(p) for p in directory.rglob("*") if p.is_file()}
+    require(actual == expected, "Bundled runtime sources differ from the dependency inventory")
 
 
 def verified_artifact_hashes():

@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 import java.util.function.Consumer
 import kotlin.math.abs
 
-/** Exercises the registered headset recenter callback against the native panels and persisted layout. */
+/** System events move the workspace. The explicit Recenter action also arranges the live panels. */
 internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, workspace: AuraWorkspace, original: List<Plane>) {
     val scene = (field(workspace, "session") as Session).scene
     @Suppress("UNCHECKED_CAST")
@@ -68,6 +68,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
             val scales = entities.map { it.getScale(Space.ACTIVITY) }
             check(abs(entities.first().getPose().translation.y - scattered[slots.first()].y) < .004f)
             onSpaceChange.accept(SpaceChangeEvent(recommendation, .82f))
+            check(store.visible == scattered.sortedBy { it.slot })
+            check(workspace.recenter())
 
             fun checkRow(): List<Float> {
                 check(panels.keys == live.toSet())
@@ -165,7 +167,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         }
         await { !workspace.active }
         runOnMainSync { workspace.toggle() }
-        await { workspace.active && field(workspace, "enteringFullSpace") == false && scene.keyEntity !== scene.mainPanelEntity &&
+        await { workspace.active && scene.keyEntity !== scene.mainPanelEntity &&
             (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
         waitForIdleSync()
         runOnMainSync { checkPlacement() }
@@ -179,7 +181,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         }
         await { !workspace.active }
         runOnMainSync { lockEvents.onReceive(activity, Intent(Intent.ACTION_USER_PRESENT)) }
-        await { workspace.active && field(workspace, "enteringFullSpace") == false &&
+        await { workspace.active &&
             (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
         runOnMainSync { checkPlacement() }
 
@@ -204,14 +206,12 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
             workspace.update(listOf(near, far))
             checkPlacement()
         }
-        await { field(workspace, "enteringFullSpace") == false }
         runOnMainSync {
             onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
-            check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
+            checkPlacement()
         }
 
-        // A runtime can enter Full Space without sending a recommended pose. A later headset
-        // recenter must still arrange the row in that session.
+        // A runtime can omit the initial event and send multiple recommendations well after entry.
         mainCall {
             store.update(listOf(near, far))
             workspace.update(store.visible)
@@ -220,13 +220,15 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         await { !workspace.active }
         try {
             mainCall { scene.setSpaceChangedListener {}; workspace.toggle() }
-            await {
-                workspace.active && scene.keyEntity !== scene.mainPanelEntity &&
-                    SystemClock.uptimeMillis() >= (field(workspace, "entryRecommendationDeadline") as Long)
-            }
+            await { workspace.active && scene.keyEntity !== scene.mainPanelEntity }
+            SystemClock.sleep(1_100)
             mainCall {
                 checkPlacement()
-                onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
+                repeat(2) {
+                    onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f - it)), 1f))
+                    checkPlacement()
+                }
+                check(workspace.recenter())
                 check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
             }
         } finally {

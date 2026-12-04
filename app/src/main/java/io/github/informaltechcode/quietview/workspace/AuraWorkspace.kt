@@ -46,7 +46,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val MIN_QUICK_SETTINGS_WIDTH_METERS = .72f
-private const val ENTRY_RECOMMENDATION_GRACE_MS = 1_000L
 private const val RECENTER_ORIGIN_SETTLE_MS = 700L
 private const val FULL_SPACE_STATUS = "Android XR · Full Space"
 private const val SYSTEM_CENTER_STATUS = "$FULL_SPACE_STATUS · head tracking unavailable, using system center"
@@ -125,10 +124,9 @@ class AuraWorkspace(
     private var settingsAnchor: SettingsAnchor? = null
     override val quickSettingsOpen get() = settingsAnchor?.quickSlot != null
     private var controllerHandles: ControllerHandles? = null
-    private var enteringFullSpace = false
+    private var requestingFullSpace = false
     private var sleeping = false
     private var lostFullSpaceAtLock = false
-    private var entryRecommendationDeadline = 0L
     override val fullSpaceBeforeSleep get() = active || lostFullSpaceAtLock
     private var homeAspectRatio = SpatialWindow.NO_PREFERRED_ASPECT_RATIO
     private var homeAspectAvailable = true
@@ -143,11 +141,10 @@ class AuraWorkspace(
         val next = SpatialCapability.SPATIAL_UI in values
         if (next != active) {
             cancelHeadPlacement()
+            requestingFullSpace = false
             active = next
             syncHeadTracking()
             if (next) {
-                if (sleeping || entryRecommendationDeadline != 0L) expectEntryRecommendation()
-                enteringFullSpace = true
                 val scene = session?.scene
                 scene?.mainPanelEntity?.let {
                     home = it.getPose(Space.ACTIVITY)
@@ -155,16 +152,13 @@ class AuraWorkspace(
                 }
                 scene?.mainPanelEntity?.setScale(1.25f, Space.ACTIVITY)
                 positionWorkspace()
-                activity.window.decorView.postOnAnimation { enteringFullSpace = false }
                 session?.let { controllerHandles = ControllerHandles(it, ::cancelHeadPlacement) }
                 status = FULL_SPACE_STATUS
             } else {
-                entryRecommendationDeadline = 0L
                 if (sleeping || !screenUnlocked()) lostFullSpaceAtLock = true
                 settingsAnchor = null
                 controllerHandles?.close()
                 controllerHandles = null
-                enteringFullSpace = false
                 session?.scene?.let { it.keyEntity = it.mainPanelEntity }
                 disposePanels()
                 session?.scene?.mainPanelEntity?.let {
@@ -195,18 +189,14 @@ class AuraWorkspace(
                     rowReference = Entity.create(current, "Display row reference", referencePose, workspaceRoot)
                     scene.setSpaceChangedListener { event ->
                         recommended = event.recommendedPose
-                        // The entry recommendation and capabilities arrive on separate callbacks.
-                        // Its delivery may trail the first rendered frame on any Full Space entry.
-                        val entry = SystemClock.uptimeMillis() < entryRecommendationDeadline
-                        entryRecommendationDeadline = 0L
                         if (sleeping || !screenUnlocked()) return@setSpaceChangedListener
                         if (active) {
-                            // A mode transition also supplies a pose. Restore the user's placed
-                            // panels when entering; a recenter in Full Space arranges the live row.
-                            if (!entry && !enteringFullSpace && scene.keyEntity === rowReference) recenter()
+                            // SceneCore reports entry, origin changes and headset recenter with the
+                            // same event. Move the group; only the explicit row action edits its layout.
+                            if (scene.keyEntity === rowReference) centerGroup()
                             else positionWorkspace()
                         }
-                        else if (!entry) {
+                        else if (!requestingFullSpace) {
                             home = event.recommendedPose
                             homeScale = event.recommendedScale
                             scene.mainPanelEntity.setPose(home, Space.ACTIVITY)
@@ -244,12 +234,14 @@ class AuraWorkspace(
         headTracking.setEnabled(headTrackingForRecenter && active && !sleeping && screenUnlocked())
     }
 
-    private fun expectEntryRecommendation() {
-        // A runtime that omits its entry callback must still honor later headset recenter events.
-        entryRecommendationDeadline = SystemClock.uptimeMillis() + ENTRY_RECOMMENDATION_GRACE_MS
+    private fun requestFullSpace() {
+        val scene = session?.scene ?: return
+        requestingFullSpace = true
+        scene.requestFullSpace()
     }
 
     override fun suspendForSleep() {
+        requestingFullSpace = false
         cancelHeadPlacement()
         sleeping = true
         syncHeadTracking()
@@ -263,17 +255,11 @@ class AuraWorkspace(
         sleeping = false
         syncHeadTracking()
         lostFullSpaceAtLock = false
-        if (!fullSpace) {
-            entryRecommendationDeadline = 0L
-            return
-        }
+        if (!fullSpace) return
         if (!active) {
-            expectEntryRecommendation()
-            session?.scene?.requestFullSpace()
+            requestFullSpace()
         } else {
-            enteringFullSpace = true
             positionWorkspace()
-            activity.window.decorView.postOnAnimation { enteringFullSpace = false }
         }
     }
 
@@ -281,26 +267,29 @@ class AuraWorkspace(
         val scene = session?.scene ?: return
         cancelHeadPlacement()
         if (active) {
-            entryRecommendationDeadline = 0L
             settingsAnchor = null
             scene.keyEntity = scene.mainPanelEntity
             scene.mainPanelEntity.setPose(home, Space.ACTIVITY)
             scene.mainPanelEntity.setScale(homeScale, Space.ACTIVITY)
             scene.requestHomeSpace()
         } else {
-            expectEntryRecommendation()
-            scene.requestFullSpace()
+            requestFullSpace()
         }
     }
 
     override fun recenter(): Boolean {
         if (!active || sleeping || session == null) return false
-        cancelHeadPlacement()
         val row = centeredRow(panels.values.map { it.plane })
         if (row.isNotEmpty()) {
             update(row)
             onRowCentered(row)
         }
+        centerGroup()
+        return true
+    }
+
+    private fun centerGroup() {
+        cancelHeadPlacement()
         val current = placement
         headTracking.sample { head ->
             if (current != placement || !active || sleeping || !screenUnlocked()) return@sample
@@ -330,7 +319,6 @@ class AuraWorkspace(
                 }
             }
         }
-        return true
     }
 
     private fun cancelHeadPlacement() {

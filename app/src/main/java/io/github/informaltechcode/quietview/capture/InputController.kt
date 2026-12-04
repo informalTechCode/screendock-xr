@@ -60,10 +60,10 @@ class InputController(
             internal set
         internal var openingMode: ModePreference? = null
         internal var descriptorChoice: VideoMode? = null
-        internal var isFormatFallback = false
+        internal var startupRetry: StartupAttempt? = null
         internal var requireExactMode = false
         internal var attemptedMode: VideoMode? = null
-        internal var firstFrameFallback: VideoMode? = null
+        internal var awaitingFirstFrame: StartupAttempt? = null
         internal var firstFrameDeadline = 0L
         internal var trial: ModeTrial? = null
         internal var trialMessage: String? = null
@@ -216,7 +216,7 @@ class InputController(
     private fun startSelection(index: Int, device: UsbDevice, preference: ModePreference?,
                                openingMode: ModePreference? = preference, trial: ModeTrial? = null,
                                requireExactMode: Boolean = trial != null, descriptor: VideoMode? = null,
-                               isFormatFallback: Boolean = false) {
+                               startupRetry: StartupAttempt? = null) {
         if (!visible || !cameraAllowed() || !connected(device)) return
         if (slots.any { it.index != index && it.device?.deviceName == device.deviceName }) return
         val slot = slots[index]
@@ -225,7 +225,7 @@ class InputController(
         slot.preference = preference
         slot.openingMode = openingMode
         slot.descriptorChoice = descriptor
-        slot.isFormatFallback = isFormatFallback
+        slot.startupRetry = startupRetry
         slot.trial = trial
         slot.requireExactMode = requireExactMode
         if (usb?.hasPermission(device) == true) {
@@ -293,8 +293,8 @@ class InputController(
         slot.permissionIntent = null
         slot.trial = null
         slot.trialMessage = null
-        slot.firstFrameFallback = null
-        slot.isFormatFallback = false
+        slot.awaitingFirstFrame = null
+        slot.startupRetry = null
         beforeStop(index)
         sources.set(index, null)
         slot.worker.execute { closeSession(slot) }
@@ -340,18 +340,26 @@ class InputController(
             }
             val device = slot.device ?: continue
             val play = slot.play
-            if (slot.firstFrameFallback != null && play?.hasDecodedFrame() == true) slot.firstFrameFallback = null
-            val fallback = slot.firstFrameFallback
+            val fallback = slot.awaitingFirstFrame?.let { attempt ->
+                when {
+                    play == null || play.hasDecodedFrame() -> { slot.awaitingFirstFrame = null; null }
+                    play.failure != null || SystemClock.elapsedRealtime() >= slot.firstFrameDeadline -> {
+                        slot.awaitingFirstFrame = null
+                        attempt.next(slot.choices, play.failureCode ?: 110)
+                    }
+                    else -> null
+                }
+            }
             when {
                 devices.none { it.connectionKey == device.connectionKey } -> stop(slot.index, InputStatus.DETACHED)
                 slot.play != null && !stillGranted(device) -> stop(slot.index, InputStatus.DENIED)
                 slot.play?.let { play -> slot.trial?.needsRollback(SystemClock.elapsedRealtime(),
                     play.hasDecodedFrame(), play.failure != null) } == true -> restoreMode(slot.index, automatic = true)
-                fallback != null && play != null &&
-                    (play.failure != null || SystemClock.elapsedRealtime() >= slot.firstFrameDeadline) -> {
-                    startSelection(slot.index, device, slot.preference, ModePreference.from(fallback),
-                        descriptor = fallback, isFormatFallback = true)
-                    slot.detail = "${play.mode.format} delivered no video. Trying ${fallback.width} × ${fallback.height} ${fallback.format}."
+                fallback != null && play != null -> {
+                    val next = fallback.mode
+                    startSelection(slot.index, device, slot.preference, ModePreference.from(next),
+                        descriptor = next, startupRetry = fallback)
+                    slot.detail = "${play.mode.format} delivered no video. Trying ${next.width} × ${next.height} ${next.format}."
                 }
                 slot.play?.failure != null -> {
                     val failure = slot.play?.failure
@@ -386,7 +394,7 @@ class InputController(
         val preference = slot.preference
         val descriptor = slot.descriptorChoice
         val strict = slot.requireExactMode
-        val isFormatFallback = slot.isFormatFallback
+        val startupRetry = slot.startupRetry
         slot.status = InputStatus.OPENING
         changed()
         slot.worker.execute {
@@ -398,7 +406,7 @@ class InputController(
             var audio: List<AudioMode> = emptyList()
             var status = InputStatus.BUSY
             var detail: String? = null
-            var firstFrameFallback: VideoMode? = null
+            var awaitingFirstFrame: StartupAttempt? = null
             var retryDelay: Long? = null
             var connection: UsbDeviceConnection? = null
             try {
@@ -410,43 +418,28 @@ class InputController(
                     ?: throw UsbStreamException(5, "Android could not read the capture card’s USB descriptors.")
                 choices = UvcDescriptors.parse(descriptors, configuration)
                 if (choices.isNotEmpty()) audio = UacDescriptors.parse(descriptors, configuration)
-                // A first-frame retry resumes on the other format, within the previously selected size.
-                var available = if (isFormatFallback && descriptor != null) {
-                    startupModesAfterFallback(choices, descriptor, restrictFormat = true)
-                } else choices
+                val available = startupRetry?.available(choices) ?: choices
                 val exact = descriptor?.takeIf { it in available } ?: requested?.let { available.firstOrNull(it::matches) }
                 val mode = if (strict) exact else exact ?: UvcDescriptors.automaticMode(available)
                 attempted = mode
                 if (requested != null && exact == null) detail = if (strict) "Requested mode is unavailable." else "Saved mode unavailable. Using automatic."
                 if (mode != null) {
-                    val automatic = !strict && (isFormatFallback || preference == null || exact == null)
-                    var candidate: VideoMode = mode
-                    var deferredHd: VideoMode? = null
+                    val automatic = !strict && (startupRetry != null || preference == null || exact == null)
+                    var attempt = startupRetry?.copy(mode = mode) ?: StartupAttempt(mode)
                     while (true) {
                         if (slot.generation != generation || !visible) return@execute
                         if (!stillGranted(device)) throw SecurityException()
-                        attempted = candidate
-                        val alternate = if (automatic) UvcDescriptors.automaticMode(available.filter { it.format != candidate.format }) else null
+                        attempted = attempt.mode
                         try {
-                            result = UvcCapture.open(connection, candidate, allowKernelHandoff = true)
-                            firstFrameFallback = alternate ?: deferredHd
+                            result = UvcCapture.open(connection, attempt.mode, allowKernelHandoff = true)
+                            if (automatic) awaitingFirstFrame = attempt
                             break
                         } catch (error: UsbStreamException) {
-                            if (!modeStartupError(error.error)) throw error
-                            val hd = deferredHd ?: UvcDescriptors.automaticBandwidthFallback(candidate, available, error.error, automatic)
-                            val next = preferredStartupFallback(alternate, hd) ?: throw error
-                            if (next == hd) {
-                                // Both high-resolution formats may have failed. Either can still work at HD.
-                                available = if (deferredHd != null) startupModesAfterFallback(choices, next, restrictFormat = false)
-                                    else startupModesAfterFallback(available, next, restrictFormat = next.format != candidate.format)
-                                deferredHd = null
-                                detail = "Automatic switched to 1080p due to USB bandwidth."
-                            } else {
-                                detail = "${candidate.format} could not start. Automatic switched to ${next.format}."
-                                available = startupModesAfterFallback(available, next, restrictFormat = true)
-                                deferredHd = hd
-                            }
-                            candidate = next
+                            val next = if (automatic) attempt.next(choices, error.error) else null
+                            if (next == null) throw error
+                            detail = if (next.stage == StartupStage.OTHER_FORMAT) "${attempt.mode.format} could not start. Automatic switched to ${next.mode.format}."
+                                else "Automatic switched to 1080p due to USB bandwidth."
+                            attempt = next
                         }
                     }
                     slot.workerSession = result
@@ -497,7 +490,7 @@ class InputController(
                 if (opened != null && slot.requested != null) slot.preference = ModePreference.from(opened.mode)
                 slot.audioChoices = audio
                 slot.play = opened
-                slot.firstFrameFallback = firstFrameFallback
+                slot.awaitingFirstFrame = awaitingFirstFrame
                 slot.firstFrameDeadline = SystemClock.elapsedRealtime() + 5_000L
                 slot.status = status
                 slot.detail = detail
@@ -576,6 +569,25 @@ internal fun preferredStartupFallback(alternate: VideoMode?, hd: VideoMode?): Vi
 /** Keep a bandwidth downshift in bounds and never return to a format that failed startup. */
 internal fun startupModesAfterFallback(modes: List<VideoMode>, selected: VideoMode, restrictFormat: Boolean): List<VideoMode> =
     modes.filter { it.width <= selected.width && it.height <= selected.height && (!restrictFormat || it.format == selected.format) }
+
+/** Keep the same retry history across negotiation errors and a stream that never delivers a picture. */
+internal enum class StartupStage { INITIAL, OTHER_FORMAT, FULL_HD }
+
+internal data class StartupAttempt(val mode: VideoMode, val stage: StartupStage = StartupStage.INITIAL, val deferredHd: VideoMode? = null) {
+    fun available(modes: List<VideoMode>) = if (stage == StartupStage.INITIAL) modes
+        else startupModesAfterFallback(modes, mode, restrictFormat = stage == StartupStage.OTHER_FORMAT)
+
+    fun next(modes: List<VideoMode>, error: Int): StartupAttempt? {
+        if (!modeStartupError(error)) return null
+        val alternate = UvcDescriptors.automaticMode(available(modes).filter { it.format != mode.format })
+        val hd = deferredHd?.let { previous -> modes.firstOrNull(ModePreference.from(previous)::matches) }
+            ?: UvcDescriptors.automaticBandwidthFallback(mode, modes, error, automatic = true)
+        val next = preferredStartupFallback(alternate, hd) ?: return null
+        // At a new bandwidth tier, both formats are untried. A format retry stays in the other format.
+        return if (next == hd) StartupAttempt(next, StartupStage.FULL_HD)
+            else StartupAttempt(next, StartupStage.OTHER_FORMAT, hd)
+    }
+}
 
 internal fun usbOpenRetryDelay(error: Int, retriesUsed: Int, resuming: Boolean = false): Long? {
     // Linux EIO, EAGAIN, EPROTO and ETIMEDOUT can occur while a newly enumerated device settles.

@@ -26,7 +26,7 @@ class AuraInputControlTest {
     }
 
     @Test fun onlyExplicitInputChangeWritesAndSuccessRequiresAckReadbackAndRaster() {
-        val input = AuraInputControl(7) {}
+        val input = AuraInputControl({ true }) {}
         checkCommand(input, 1, 0x2821, 1, 0x18, 0)
         reply(input, 0x2821, 1, 2, 0x22, 0)
         assertEquals("2D active", input.describe(1920, 1080, 3))
@@ -54,7 +54,7 @@ class AuraInputControlTest {
     }
 
     @Test fun rejectionOrTimeoutAllowsRetryAndClosingDiscardsQueuedChanges() {
-        val input = AuraInputControl(9) {}
+        val input = AuraInputControl({ true }) {}
         assertFalse(input.request(GlassesDisplayMode.MONO))
         checkCommand(input, 0, 0x2821, 1, 0x18, 0)
         reply(input, 0x2821, 1, 1, 0x22, 2, 0x10, 1)

@@ -57,6 +57,20 @@ class ReleaseGateTest(unittest.TestCase):
                 release.verify_tag(REPO, "v0.3.0", SHA, create=True)
         self.assertEqual(api.call_count, 1)
 
+    def test_install_retry_uses_most_recent_signing_job_of_this_run_and_commit(self):
+        signed = {"name": "sign", "run_id": RUN["id"], "head_sha": SHA, "run_attempt": 1, "conclusion": "success"}
+        pages = [
+            {"jobs": [signed, dict(signed, run_id=124, run_attempt=2)]},
+            {"jobs": [dict(signed, head_sha="b" * 40, run_attempt=2), dict(signed, name="install", run_attempt=2)]},
+        ]
+        with patch.object(release, "api", return_value=pages):
+            self.assertEqual(release.signing_attempt(REPO, RUN), 1)
+            pages[1]["jobs"].append(dict(signed, run_attempt=2))
+            self.assertEqual(release.signing_attempt(REPO, RUN), 2)
+            pages[1]["jobs"][-1]["conclusion"] = "failure"
+            with self.assertRaisesRegex(ValueError, "successful signing job"):
+                release.signing_attempt(REPO, RUN)
+
     def test_release_stays_draft_until_uploaded_digests_match(self):
         for mismatch in (False, True):
             with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as temp:
@@ -73,6 +87,7 @@ class ReleaseGateTest(unittest.TestCase):
                 with (
                     patch.object(release, "os", SimpleNamespace(environ={"GITHUB_REPOSITORY": "example/screendock-xr"})),
                     patch.object(release.subprocess, "run") as run,
+                    patch.object(release, "signing_attempt", return_value=1),
                     patch.object(release, "verify_assets", return_value=("0.3.0", 49, [apk.name])),
                     patch.object(release, "list_releases", side_effect=[[], [draft]]),
                     patch.object(release, "recheck_main"),
@@ -138,8 +153,8 @@ class ReleaseAssetsTest(unittest.TestCase):
             for path in sorted(self.delivery.iterdir()) if path != self.sums
         ), encoding="utf-8")
 
-    def verify(self):
-        return release.verify_assets(self.delivery, SHA, self.run_info)
+    def verify(self, signed_attempt=2):
+        return release.verify_assets(self.delivery, SHA, self.run_info, signed_attempt)
 
     def test_verifies_all_three_signed_apks_with_the_run_version(self):
         self.report.write_text(json.dumps(self.manifests), encoding="utf-8")
@@ -172,6 +187,13 @@ class ReleaseAssetsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "provenance"):
             self.verify()
         self.inspect_apks.assert_not_called()
+
+    def test_accepts_verified_signing_provenance_after_install_retry(self):
+        self.write_json("build-provenance.json", dict(self.provenance, actionsRunAttempt=1))
+        self.write_checksums()
+        self.report.write_text(json.dumps(self.manifests), encoding="utf-8")
+        self.assertEqual(self.verify(signed_attempt=1)[:2], ("0.3.0", 49))
+        self.inspect_apks.assert_called_once()
 
     def test_rejects_disagreement_with_fresh_apk_inspection(self):
         self.report.write_text(json.dumps(dict(self.manifests, companion2={"versionCode": 48})), encoding="utf-8")

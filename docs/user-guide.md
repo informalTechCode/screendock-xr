@@ -91,6 +91,8 @@ To bring those feeds into one workspace, choose **Controls → Enter workspace**
 3. Load a setup and review the assignments before applying it. Plug in any missing card and resolve ambiguous matches in the picker. Identical cards may need manual identification after a reconnect. Android can ask for permission again. Full Space positions are relative to the workspace origin. Android manages Home Space window positions.
 4. Use the setup menu to rename or delete a saved entry. Updating a viewer from an older build preserves its current layout. Displays start at 100% picture brightness.
 
+If a viewer closes during a shared load, reopen it in Home Space. A confirmed load resumes with that viewer’s layout and audio choice. If its USB assignment has expired, select the card again. If the viewers disconnected before the load was confirmed, they return to their previous setups.
+
 ## Place floating panels or use glasses
 
 - **Aura with an Android XR puck.** A single feed in Home Space requests the picture’s aspect ratio. To resize both dimensions freely, tap the picture and choose **Display settings → Allow free window resizing**. Choose **Controls → Enter workspace** for one panel per active feed. Grab a panel’s move handle to place it, or drag its border to resize. The settings controller has its own handles for repositioning it and enlarging its buttons and text. Press **Back** or choose **Return to Home Space** to leave Full Space.

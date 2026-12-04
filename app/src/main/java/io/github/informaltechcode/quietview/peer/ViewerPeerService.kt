@@ -61,11 +61,13 @@ internal fun Context.peerUid(other: String = peerPackage(packageName)): Int? {
 
 internal interface PeerHost {
     fun availableForRestore(): Boolean
+    fun availableForRecovery(): Boolean = availableForRestore()
     fun status(): JSONObject
     fun snapshot(): JSONObject
     fun restorePoint(): JSONObject
     fun prepareRestore(data: JSONObject, ready: () -> Unit)
     fun applyRestore(data: JSONObject)
+    fun restorePrevious(data: JSONObject) = applyRestore(data)
 }
 
 /** Accessed on the main looper only. USB attachment keys live only in this short-lived transaction. */
@@ -79,18 +81,23 @@ internal object PeerSession {
     private var committed = false
     private var applying = false
     private var preparation: Preparation? = null
+    private var draining: Preparation? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val expiry = Runnable { abort() }
     val pendingRestore get() = pending() != null
+    val restoring get() = pendingRestore || draining != null
 
     private fun pending(): JSONObject? {
         if (restore != null && SystemClock.elapsedRealtime() >= deadline) abort()
         return restore
     }
 
-    fun stage(sender: String, data: JSONObject): Boolean {
-        if (pending() != null) return false
+    fun stage(sender: String, data: JSONObject, timeoutMs: Long = RESTORE_TIMEOUT_MS): Boolean {
+        if (pending() != null || draining != null) return false
         restore = data
         coordinator = sender
-        deadline = SystemClock.elapsedRealtime() + 45_000
+        deadline = SystemClock.elapsedRealtime() + timeoutMs
+        handler.postDelayed(expiry, timeoutMs)
         committed = false
         return true
     }
@@ -108,13 +115,18 @@ internal object PeerSession {
         val current = Preparation(target, target.restorePoint())
         preparation = current
         target.prepareRestore(requireNotNull(restore)) {
-            val active = preparation === current && pending() != null
-            if (host === target) {
-                if (active) current.ready = true
-                else target.applyRestore(current.before)
-            }
-            reply(active && host === target)
+            reply(finishPreparation(current))
         }
+    }
+
+    private fun finishPreparation(current: Preparation): Boolean {
+        val active = pending() != null && preparation === current && host === current.host
+        if (active) current.ready = true
+        else if (draining === current) {
+            draining = null
+            current.host.restorePrevious(current.before)
+        }
+        return active
     }
 
     fun deliver(reply: (Boolean) -> Unit = {}) {
@@ -128,8 +140,10 @@ internal object PeerSession {
                 return
             }
             applying = true
+            val current = Preparation(target, target.restorePoint())
+            preparation = current
             target.prepareRestore(data) {
-                if (host === target && pending() === data) {
+                if (finishPreparation(current)) {
                     clear()
                     target.applyRestore(data)
                     reply(true)
@@ -142,15 +156,35 @@ internal object PeerSession {
         if (matches(sender, id) && !committed) abort()
     }
 
+    fun acceptDecision(sender: String, data: JSONObject, decisions: RestoreDecisions, reply: (Boolean) -> Unit) {
+        val id = data.getString("transaction")
+        if (decisions.applied(sender, id)) return reply(true)
+        val target = host ?: return reply(false)
+        val staged = pending()
+        if (preparation == null && !target.availableForRecovery()) return reply(false)
+        if (staged == null && !stage(sender, data)) return reply(false)
+        commit(sender, id) { applied -> reply(applied && decisions.markApplied(sender, id)) }
+    }
+
+    fun detach(target: PeerHost) {
+        if (host !== target) return
+        abort()
+        host = null
+    }
+
     private fun matches(sender: String, id: String) = pending()?.getString("transaction") == id && coordinator == sender
 
     private fun abort() {
         val prepared = preparation
         clear()
-        if (prepared?.ready == true && host === prepared.host) prepared.host.applyRestore(prepared.before)
+        if (prepared != null) {
+            if (prepared.ready) prepared.host.restorePrevious(prepared.before)
+            else draining = prepared
+        }
     }
 
     fun clear() {
+        handler.removeCallbacks(expiry)
         restore = null
         coordinator = null
         committed = false
@@ -160,6 +194,7 @@ internal object PeerSession {
 }
 
 class ViewerPeerService : Service() {
+    private val decisions by lazy { RestoreDecisions(this) }
     private val server = Messenger(Handler(Looper.getMainLooper()) { message ->
         if (message.what == PROTOCOL) {
             val sender = peerPackages(packageName).firstOrNull { message.sendingUid == peerUid(it) }
@@ -211,14 +246,22 @@ class ViewerPeerService : Service() {
         val host = PeerSession.host
         val ok = JSONObject()
         when (action) {
-            "status" -> reply(host?.status() ?: JSONObject().put("visible", false))
+            "status" -> reply((host?.status() ?: JSONObject().put("visible", false)).apply {
+                decisions.pending(sender)?.let { put("sharedRestore", it) }
+            })
             "snapshot" -> reply(host?.snapshot())
-            "stage" -> {
+            "stage", "stageShared", "finishRestore" -> {
                 ViewerSetup.decode(data.getJSONObject("setup"))
                 data.getJSONObject("keys")
                 java.util.UUID.fromString(data.getString("transaction"))
-                reply(if (host?.availableForRestore() != false && PeerSession.stage(sender, data)) ok else null)
+                if (action == "finishRestore") {
+                    PeerSession.acceptDecision(sender, data, decisions) { reply(if (it) ok else null) }
+                } else {
+                    reply(if (!decisions.waitingFor(sender) && !decisions.waitingFor(packageName) && host?.availableForRestore() != false &&
+                        PeerSession.stage(sender, data)) ok else null)
+                }
             }
+            "ackRestore" -> { decisions.acknowledge(sender, data.getString("transaction")); reply(ok) }
             "commit" -> PeerSession.commit(sender, data.getString("transaction")) { reply(if (it) ok else null) }
             "prepare" -> PeerSession.prepare(sender, data.getString("transaction")) { reply(if (it) ok else null) }
             "cancel" -> {

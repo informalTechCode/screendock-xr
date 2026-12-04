@@ -103,7 +103,7 @@ class UacSession internal constructor(
         }
     }
 
-    private fun checkAccess() {
+    internal fun checkAccess() {
         val now = System.nanoTime()
         if (now < checkAtNanos) return
         // On Android versions with microphone privacy, USB permission for audio-capture devices
