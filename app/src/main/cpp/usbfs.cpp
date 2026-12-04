@@ -128,6 +128,15 @@ int usb_claim_audio_clock(UsbPipe* pipe, int control_interface) {
     return 0;
 }
 
+int usb_verify_claim(const UsbPipe* pipe) {
+    usbdevfs_getdriver owner{};
+    const int status = get_driver(pipe->fd, pipe->interface_id, &owner);
+    if (status < 0) return status;
+    if (!driver_matches(owner, "usbfs")) return -EBUSY;
+    // A normal claim is idempotent for our FD and fails if a different usbfs FD owns it.
+    return ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &pipe->interface_id) == 0 ? 0 : -errno;
+}
+
 int usb_alternate(UsbPipe* pipe, int alternate) {
     usbdevfs_setinterface setting{static_cast<unsigned>(pipe->interface_id), static_cast<unsigned>(alternate)};
     if (ioctl(pipe->fd, USBDEVFS_SETINTERFACE, &setting) < 0) return -errno;
@@ -135,10 +144,10 @@ int usb_alternate(UsbPipe* pipe, int alternate) {
     return 0;
 }
 
-int usb_control(const UsbPipe* pipe, int type, int request, int value, int index, void* bytes, int length) {
+int usb_control(const UsbPipe* pipe, int type, int request, int value, int index, void* bytes, int length, int timeout_ms) {
     usbdevfs_ctrltransfer control{
         static_cast<uint8_t>(type), static_cast<uint8_t>(request), static_cast<uint16_t>(value),
-        static_cast<uint16_t>(index), static_cast<uint16_t>(length), 700, bytes,
+        static_cast<uint16_t>(index), static_cast<uint16_t>(length), static_cast<unsigned>(timeout_ms), bytes,
     };
     const int result = ioctl(pipe->fd, USBDEVFS_CONTROL, &control);
     return result < 0 ? -errno : result;

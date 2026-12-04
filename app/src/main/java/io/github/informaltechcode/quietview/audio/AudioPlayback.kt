@@ -404,7 +404,7 @@ class AudioPlayback(
                     }
                     if (count == 0) {
                         if (now - lastSample >= 750_000_000L) {
-                            end(epoch, "Muted · selected USB audio stalled")
+                            end(epoch, "Muted · ${source.stallReason()}")
                             break
                         }
                         continue

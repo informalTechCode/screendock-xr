@@ -11,6 +11,11 @@ constexpr int kPackets = 8;
 constexpr int kMaxPacketBytes = 4096;
 constexpr int kReadPollMillis = 50;
 constexpr int64_t kNoDataTimeoutNanos = 1000000000LL;
+constexpr int64_t kProbeNoDataNanos = 250000000LL;
+constexpr int64_t kPlaybackStallNanos = 750000000LL;
+// Private JNI read results. UacSession handles these before reporting a USB error.
+constexpr int kMissingSubmitEndpoint = 2003;
+constexpr int kNoValidPcm = 2004;
 
 struct Audio {
     UsbPipe pipe;
@@ -21,23 +26,23 @@ struct Audio {
     int sample_frame;
     bool rate_control;
     bool rate_changed;
-    bool retry_idle_alternate;
-    bool missing_submit_endpoint;
+    bool recoverable;
+    bool release_only;
     int64_t last_data;
     unsigned char* output;
 };
 
-int set_rate(Audio* stream, int rate) {
+int set_rate(Audio* stream, int rate, int timeout_ms = 700) {
     unsigned char buffer[3] = {
         static_cast<unsigned char>(rate), static_cast<unsigned char>(rate >> 8), static_cast<unsigned char>(rate >> 16),
     };
-    const int result = usb_control(&stream->pipe, 0x22, 1, 0x0100, stream->endpoint, buffer, sizeof(buffer));
+    const int result = usb_control(&stream->pipe, 0x22, 1, 0x0100, stream->endpoint, buffer, sizeof(buffer), timeout_ms);
     return result == sizeof(buffer) ? 0 : (result < 0 ? result : -EPROTO);
 }
 
-int get_endpoint_rate(const Audio* stream) {
+int get_endpoint_rate(const Audio* stream, int timeout_ms) {
     unsigned char buffer[3]{};
-    const int result = usb_control(&stream->pipe, 0xa2, 0x81, 0x0100, stream->endpoint, buffer, sizeof(buffer));
+    const int result = usb_control(&stream->pipe, 0xa2, 0x81, 0x0100, stream->endpoint, buffer, sizeof(buffer), timeout_ms);
     if (result != sizeof(buffer)) return result < 0 ? result : -EPROTO;
     return little16(buffer) | static_cast<int>(buffer[2]) << 16;
 }
@@ -51,23 +56,30 @@ int get_clock_rate(const Audio* stream, int clock) {
     return rate == 44100 || rate == 48000 ? static_cast<int>(rate) : -ERANGE;
 }
 
-int configure_endpoint_rate(Audio* stream) {
-    const int previous = get_endpoint_rate(stream);
+int configure_endpoint_rate(Audio* stream, int timeout_ms = 700) {
+    const int previous = get_endpoint_rate(stream, timeout_ms);
     if (previous < 0) return previous;
     if (previous < 8000 || previous > 384000) return -EPROTO;
     if (previous == stream->rate) return 0;
 
-    const int result = set_rate(stream, stream->rate);
+    const int result = set_rate(stream, stream->rate, timeout_ms);
     if (result < 0) return result;
     if (!stream->rate_changed) stream->previous_rate = previous;
     stream->rate_changed = true;
-    const int actual = get_endpoint_rate(stream);
+    const int actual = get_endpoint_rate(stream, timeout_ms);
     return actual == stream->rate ? 0 : (actual < 0 ? actual : -ERANGE);
 }
 
 void close_audio(Audio* stream) {
     usb_quiesce(&stream->pipe);
-    if (stream->rate_changed) set_rate(stream, stream->previous_rate);
+    if (stream->release_only) {
+        // Another owner or active mode was observed. Release our FD and any remaining claim
+        // without resetting its clock/alternate or detaching and reprobing its control driver.
+        stream->pipe.alternate = 0;
+        stream->pipe.reprobe_control = UsbHandoff::None;
+        stream->pipe.kernel_handoff = false;
+        stream->pipe.original_control_interface = -1;
+    } else if (stream->rate_changed) set_rate(stream, stream->previous_rate);
     usb_close(&stream->pipe);
     if (stream->output != nullptr) {
         clear_sensitive_bytes(stream->output, kMaxPacketBytes * kPackets);
@@ -91,7 +103,7 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
     }
     stream->rate = rate;
     stream->rate_control = rate_control;
-    stream->retry_idle_alternate = clock == 0 && stream->pipe.kernel_handoff &&
+    stream->recoverable = clock == 0 && stream->pipe.kernel_handoff &&
         stream->pipe.original_control_interface == control_interface;
 
     const int speed = usb_speed(&stream->pipe);
@@ -118,6 +130,28 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
 }
 
 Audio* from_handle(jlong handle) { return reinterpret_cast<Audio*>(handle); }
+
+int active_audio_alternate(Audio* stream) {
+    if (!stream->recoverable) return -EINVAL;
+    if (stream->release_only) return -EBUSY;
+    const int ownership = usb_verify_claim(&stream->pipe);
+    if (ownership == -EBUSY || ownership == -ENODATA || ownership == -ENODEV) {
+        stream->release_only = true;
+        stream->pipe.claimed = false;
+    }
+    if (ownership < 0) return ownership;
+    unsigned char active = 0xff;
+    const int result = usb_control(&stream->pipe, 0x81, 0x0a, 0, stream->pipe.interface_id, &active, 1, 15);
+    if (result == 1 && active != 0 && active != stream->pipe.alternate) stream->release_only = true;
+    return result == 1 ? active : (result < 0 ? result : -EPROTO);
+}
+
+int no_pcm(const Audio* stream, bool missing, int64_t now) {
+    if (missing) return -kMissingSubmitEndpoint;
+    const int64_t gap = now - stream->last_data;
+    if (gap >= (stream->recoverable ? kPlaybackStallNanos : kNoDataTimeoutNanos)) return -ETIMEDOUT;
+    return stream->recoverable && gap >= kProbeNoDataNanos ? -kNoValidPcm : 0;
+}
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -165,14 +199,15 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
 
     if (stream->last_data == 0) stream->last_data = monotonic_nanos();
     const int scheduled = usb_replenish(pipe);
-    stream->missing_submit_endpoint = scheduled == -ENOENT;
-    if (scheduled < 0) return scheduled;
+    const bool missing = stream->recoverable && scheduled == -ENOENT;
+    if (scheduled < 0 && !missing) return scheduled;
     UsbRequest* request = nullptr;
-    const int timeout = scheduled > 0 ? kPressurePollMillis : kReadPollMillis;
+    // A failed submission can coexist with valid completed PCM on other requests.
+    const int timeout = missing ? 0 : (scheduled > 0 ? kPressurePollMillis : kReadPollMillis);
     const int ready = usb_reap(pipe, &request, timeout);
     const int64_t now = monotonic_nanos();
     if (ready < 0 && ready != -EAGAIN && ready != -EINTR) return ready;
-    if (ready <= 0) return now - stream->last_data > kNoDataTimeoutNanos ? -ETIMEDOUT : 0;
+    if (ready <= 0) return no_pcm(stream, missing, now);
 
     const auto* urb = request->urb;
     int bytes = 0;
@@ -188,7 +223,7 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
     }
     // The reaped buffer stays idle until the next read. Already completed PCM survives a
     // transient failure to schedule a fresh request and the other requests remain in flight.
-    if (bytes == 0) return now - stream->last_data > kNoDataTimeoutNanos ? -ETIMEDOUT : 0;
+    if (bytes == 0) return no_pcm(stream, missing, now);
 
     stream->last_data = now;
     const jlong timestamp = now;
@@ -198,23 +233,47 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_io_github_informaltechcode_quietview_capture_NativePcm_restoreIdleAlternate(JNIEnv*, jobject, jlong handle) {
+Java_io_github_informaltechcode_quietview_capture_NativePcm_activeAudioAlternate(JNIEnv*, jobject, jlong handle) {
+    return active_audio_alternate(from_handle(handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativePcm_drainAudioRequests(JNIEnv*, jobject, jlong handle) {
     auto* stream = from_handle(handle);
     auto* pipe = &stream->pipe;
-    if (!stream->missing_submit_endpoint || !stream->retry_idle_alternate) return -ENOENT;
-    stream->retry_idle_alternate = false;
-
-    // A prior ALSA capture can finish closing after the UAC1 stream handoff and select alt 0.
-    // Drain our requests before switching. Leave any active alternate and the control owner alone.
+    if (!stream->recoverable) return -EINVAL;
+    const int64_t deadline = monotonic_nanos() + 20000000LL;
     usb_quiesce(pipe);
-    for (int index = 0; index < pipe->request_count; ++index) {
-        if (pipe->requests[index].pending) return -ENOENT;
+    for (;;) {
+        bool pending = false;
+        for (int index = 0; index < pipe->request_count; ++index) pending |= pipe->requests[index].pending;
+        if (!pending) return 0;
+        if (monotonic_nanos() >= deadline) return -ETIMEDOUT;
+        UsbRequest* completed = nullptr;
+        const int result = usb_reap(pipe, &completed, kPressurePollMillis);
+        if (result < 0 && result != -EINTR && result != -EAGAIN) return result;
     }
-    unsigned char active = 0xff;
-    if (usb_control(pipe, 0x81, 0x0a, 0, pipe->interface_id, &active, 1) != 1 || active != 0) return -ENOENT;
-    const int status = usb_alternate(pipe, pipe->alternate);
-    if (status < 0) return status;
-    return stream->rate_control ? configure_endpoint_rate(stream) : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativePcm_restoreIdleAlternate(JNIEnv*, jobject, jlong handle) {
+    auto* stream = from_handle(handle);
+    for (int i = 0; i < stream->pipe.request_count; ++i) if (stream->pipe.requests[i].pending) return -EBUSY;
+    // Check again after draining: Android may have selected a recording alternate meanwhile.
+    const int active = active_audio_alternate(stream);
+    if (active != 0) return active;
+    return usb_alternate(&stream->pipe, stream->pipe.alternate);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativePcm_restoreAudioRate(JNIEnv*, jobject, jlong handle) {
+    auto* stream = from_handle(handle);
+    if (!stream->recoverable) return -EINVAL;
+    if (!stream->rate_control) return 0;
+    const int active = active_audio_alternate(stream);
+    if (active < 0) return active;
+    if (active != stream->pipe.alternate) return -EAGAIN;
+    return configure_endpoint_rate(stream, 10);
 }
 
 extern "C" JNIEXPORT void JNICALL

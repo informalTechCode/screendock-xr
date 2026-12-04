@@ -38,9 +38,10 @@ struct UsbPipe {
 int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, UsbHandoff handoff,
               bool reprobe_control = false);
 int usb_claim_audio_clock(UsbPipe* pipe, int control_interface);
+int usb_verify_claim(const UsbPipe* pipe);
 int usb_alternate(UsbPipe* pipe, int alternate);
 int usb_control(const UsbPipe* pipe, int type, int request, int value, int index,
-                void* bytes, int length);
+                void* bytes, int length, int timeout_ms = 700);
 int usb_speed(const UsbPipe* pipe);
 int usb_clear_halt(const UsbPipe* pipe, int endpoint);
 int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count);
