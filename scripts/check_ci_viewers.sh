@@ -19,7 +19,19 @@ adb shell svc power stayon true
 adb shell locksettings set-disabled true
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+adb shell input keyevent KEYCODE_HOME
 
-./gradlew --no-daemon --dependency-verification strict \
+# The boot ANR can appear while Gradle starts. Gate the first connected task itself.
+boot_hook="$RUNNER_TEMP/screendock-viewer-boot.init.gradle"
+cat > "$boot_hook" <<'GRADLE'
+gradle.projectsEvaluated {
+    rootProject.project(':app').tasks.named('connectedPrimaryDebugAndroidTest') {
+        doFirst {
+            project.exec { commandLine 'python', rootProject.file('scripts/wait_for_ci_home.py') }
+        }
+    }
+}
+GRADLE
+./gradlew --no-daemon --init-script "$boot_hook" --dependency-verification strict \
   :app:connectedPrimaryDebugAndroidTest :app:connectedCompanionDebugAndroidTest :app:connectedCompanion2DebugAndroidTest
 python scripts/check_viewer_pair.py --reset-debug-primary
