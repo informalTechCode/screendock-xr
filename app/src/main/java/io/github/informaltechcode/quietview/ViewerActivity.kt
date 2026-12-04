@@ -194,6 +194,12 @@ class ViewerActivity : ComponentActivity() {
             if (screenAvailable) {
                 inputs.rescan()
                 pairing.tick()
+                if (!pairing.restoring && pendingWorkspaceEntry == null) {
+                    inputs.reconnectCards(hasWindowFocus()) { slot, card ->
+                        layout.visible.any { it.slot == slot } &&
+                            pairing.owner(card.connectionKey) == null && otherDisplayUsing(slot, card) == null
+                    }
+                }
                 tryDefaultInput()
             }
             updates.postDelayed(this, 500L)
@@ -603,7 +609,8 @@ class ViewerActivity : ComponentActivity() {
             mjpegSuggestion != null -> "$source. $mjpegSuggestion"
             slot.status == InputStatus.EMPTY && inputs.devices.isEmpty() -> getString(R.string.connect_capture_card)
             slot.status == InputStatus.EMPTY -> "Select a capture card to see its picture here."
-            slot.status == InputStatus.DETACHED -> "Capture card disconnected. Reconnect the card, then select it again."
+            slot.status == InputStatus.DETACHED ->
+                slot.detail ?: "Capture card disconnected. Reconnect the card, then select it again."
             slot.status == InputStatus.DENIED ->
                 if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
                     "USB access was denied. Select the card again and allow access when Android asks."

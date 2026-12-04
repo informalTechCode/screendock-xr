@@ -32,7 +32,7 @@ All output paths read the same per-input decoded frames. Ordinary Android uses o
 | --- | --- |
 | Current slot membership, panel size and pose, aspect lock, display name, brightness and Home Space aspect preference | `LayoutStore` uses each viewer’s private preferences. Existing layouts default to full brightness and an empty name. |
 | Named setups | `SetupLibrary` saves the configured displays, tiled view, audio choice, USB vendor/product IDs and model hints, and preferred format, dimensions and frame interval. Each viewer owns its single-viewer setups. Primary stores shared setups that include either companion or both. |
-| Current card assignments and temporary mode trials | The viewer keeps a temporary USB attachment key, mode preference and last video mode per paused slot. Android task state can restore these if the Activity is recreated. The visible, unlocked viewer checks current inventory and grants before reopening. An interrupted diagnostic mode trial returns to the previous setting. A named setup uses saved card models and asks the user to resolve ambiguous assignments. |
+| Current card assignments and temporary mode trials | The viewer keeps a temporary USB attachment key, mode preference and last video mode per paused slot. Android task state can restore these if the Activity is recreated. An open viewer also remembers each selected card’s model and available serial in memory for hub replug recovery. The visible, unlocked viewer waits for the inventory to settle, checks grants and peer ownership, and asks the user to resolve cards it cannot distinguish. An interrupted diagnostic mode trial returns to the previous setting. |
 
 ## Coordination and shutdown
 

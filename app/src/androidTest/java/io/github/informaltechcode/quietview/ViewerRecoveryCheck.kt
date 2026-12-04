@@ -13,6 +13,11 @@ import android.os.Bundle
 import android.os.Parcel
 import android.view.ViewGroup
 import io.github.informaltechcode.quietview.capture.InputController
+import io.github.informaltechcode.quietview.capture.InputStatus
+import io.github.informaltechcode.quietview.capture.CaptureCardIdentity
+import io.github.informaltechcode.quietview.capture.ModePreference
+import io.github.informaltechcode.quietview.capture.ReconnectInput
+import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.capture.connectionKey
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.geometry.LayoutStore
@@ -46,6 +51,36 @@ private fun setupCard(port: Int): UsbDevice {
         return UsbDevice.CREATOR.createFromParcel(parcel)
     } finally {
         parcel.recycle()
+    }
+}
+
+internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() = mainCall {
+    val stopping = mutableListOf<Int>()
+    val inputs = InputController(targetContext, {}, stopping::add)
+    try {
+        inputs.show()
+        val card = setupCard(999)
+        val mode = ModePreference(VideoFormat.MJPEG, 1920, 1080, 333_333)
+        val identity = CaptureCardIdentity(card.vendorId, card.productId, "fixture-a", false)
+        val slot = inputs.slots[1]
+        slot.device = card
+        slot.cardIdentity = identity
+        slot.status = InputStatus.ACTIVE
+        slot.preference = mode
+        slot.openingMode = mode
+        inputs.rescan()
+        val waiting = field(inputs, "disconnected") as Map<*, *>
+        check(slot.status == InputStatus.DETACHED && slot.device == null && inputs.source(1) == null)
+        check(stopping == listOf(1) && waiting[1] == ReconnectInput(identity, mode, mode))
+        check(!inputs.saveState().containsKey("1")) { "Reconnect identity must stay in memory" }
+        inputs.hide()
+        inputs.show()
+        check(waiting[1] == ReconnectInput(identity, mode, mode))
+        inputs.stop(1)
+        inputs.rescan()
+        check(waiting.isEmpty() && slot.status == InputStatus.EMPTY)
+    } finally {
+        inputs.close()
     }
 }
 

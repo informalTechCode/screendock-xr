@@ -20,7 +20,7 @@ class UsbStreamException internal constructor(val error: Int, message: String) :
 
 internal const val USB_BANDWIDTH_ERROR = 28 // ENOSPC
 
-/** Valid only for this attachment. A reconnect must be selected again. */
+/** Valid only for this attachment. Android can assign a different address after reconnect. */
 internal val UsbDevice.connectionKey get() = "$deviceName/$vendorId/$productId"
 
 object UvcCapture {

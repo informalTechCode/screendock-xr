@@ -4,7 +4,7 @@ ScreenDock XR reads the USB video inputs you select. A new viewer session also t
 
 Video flows through bounded native memory, decoding buffers, and GPU textures to the viewer. Selected audio flows through a bounded PCM buffer to Android’s audio output. The viewer never records, uploads, or streams captured frames and audio samples over a network. It contains no telemetry or microphone recording. In **Controls → Settings**, optional **Developer tools** shows input levels, capture statistics and the playback route. **Play test tone** generates sound on the device. Capture and playback release their streams on stop, disconnect, access loss, screen lock, or when Android stops the viewer. A visible but unfocused window can continue capturing.
 
-After unlock, a visible viewer can reopen the same USB attachment in its previous display if Android still grants camera and USB access. Android’s saved task state holds the temporary attachment key and video mode for this purpose. Selecting **Stop** clears the assignment. A new attachment or a lost grant requires a fresh selection.
+An open, visible viewer can reopen a returning capture card in its previous display. It compares vendor and product IDs and, when Android grants USB access, the card’s reported serial number if available. The viewer keeps the reconnect identity in memory for the current session. Android’s saved task state holds the temporary attachment key and video mode for resume after unlock. Android may ask for USB access again after a replug. Selecting **Stop** clears the assignment.
 
 ### Head direction in Android XR Full Space
 

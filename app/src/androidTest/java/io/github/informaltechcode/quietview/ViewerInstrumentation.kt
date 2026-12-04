@@ -133,6 +133,7 @@ class ViewerInstrumentation : Instrumentation() {
                 checks.add("viewerStateRecovery" to ::checkViewerStateRecovery)
             }
             checks.add("resumeSelectedCaptureAssignments" to ::resumeSelectedCaptureAssignments)
+            checks.add("captureDetachKeepsAssignment" to ::checkCaptureDetachKeepsAssignment)
             checks.add("savedDisplayLayoutUpgrade" to ::savedDisplayLayoutUpgrade)
             if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
                 if (!targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
