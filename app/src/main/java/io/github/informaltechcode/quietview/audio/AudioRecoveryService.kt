@@ -152,7 +152,8 @@ class AudioRecoveryService : Service() {
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
             device = AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(playback).build()
-            mic = AudioRecord.Builder().setAudioFormat(format).setAudioSource(MediaRecorder.AudioSource.MIC).build()
+            mic = AudioRecord.Builder().setAudioFormat(format)
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION).build()
             // A tiny surface is sufficient to confirm that the compositor delivered a frame.
             ImageReader.newInstance(64, 64, PixelFormat.RGBA_8888, 2).use { frames ->
                 val display = projection.createVirtualDisplay("Audio troubleshooting", frames.width, frames.height,
