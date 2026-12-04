@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,7 +35,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Observer
 import io.github.informaltechcode.quietview.audio.AudioPlayback
+import io.github.informaltechcode.quietview.audio.AudioRecoveryService
+import io.github.informaltechcode.quietview.audio.RecoveryStatus
 import io.github.informaltechcode.quietview.capture.InputController
 import io.github.informaltechcode.quietview.capture.InputStatus
 import io.github.informaltechcode.quietview.capture.StableCaptureInventory
@@ -186,6 +190,25 @@ class ViewerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+    private val recoveryConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val grant = result.data
+        if (result.resultCode == RESULT_OK && grant != null && unlockedScreen()) {
+            AudioRecoveryService.start(this, grant)
+        } else {
+            AudioRecoveryService.status.value = RecoveryStatus.CANCELLED
+        }
+    }
+    private fun requestRecoveryConsent() {
+        try {
+            recoveryConsent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        } catch (_: ActivityNotFoundException) {
+            AudioRecoveryService.status.value = RecoveryStatus.UNAVAILABLE
+        }
+    }
+    private val recoveryMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && unlockedScreen()) requestRecoveryConsent()
+        else AudioRecoveryService.status.value = RecoveryStatus.MIC_REQUIRED
     }
     private val refresh = object : Runnable {
         override fun run() {
@@ -808,9 +831,25 @@ class ViewerActivity : ComponentActivity() {
             result.text = "Releasing card audio…"
             startSelectedAudio { message -> result.text = message }
         }
-        dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot), footer = glassesControls) { choice ->
+        val record = dialogs.action(glassesControls, "Try screen recording to restore audio") {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                requestRecoveryConsent()
+            } else {
+                recoveryMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        val recordingNote = dialogs.note(glassesControls, "").apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val observer = Observer<RecoveryStatus> { state ->
+            record.isEnabled = state != RecoveryStatus.STARTING
+            recordingNote.text = state.message
+        }
+        val picker = dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot), footer = glassesControls) { choice ->
             pairing.changeAudio(sources[choice])
         }
+        AudioRecoveryService.status.observe(this, observer)
+        picker.setOnDismissListener { AudioRecoveryService.status.removeObserver(observer) }
     }
 
     private fun setAudioChoice(slot: Int?) {

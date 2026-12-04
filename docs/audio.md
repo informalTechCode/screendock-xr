@@ -6,6 +6,8 @@ Display 1 is each viewer’s default audio source. Playback starts when that dis
 
 If your Aura glasses go silent, choose **Controls → Audio source → Retry glasses audio**. Retry works even if playback failed, provided the selected display has live video from an audio-capable USB card and the viewer has USB access. ScreenDock releases any open card audio input and playback track, waits five seconds, then tries to reopen audio for that display. Video keeps playing.
 
+If the glasses are still silent, choose **Try screen recording to restore audio** directly below the retry button. Allow microphone access if asked, then approve Android’s screen capture prompt. ScreenDock stops automatically after receiving a screen frame and samples from both device audio and the microphone. Listen for sound in the glasses after it stops. You can leave **Allow screen recording** off. Nothing is saved.
+
 **Capture input** shows the card assigned to the selected audio display in this viewer. **Android output** shows where Android is sending that audio. A device can appear as a capture input in one viewer while Android also lists it as a media output.
 
 On the Aura puck, ScreenDock requests **XREAL AURA** when Android exposes a single USB output with that name. Some firmware shows the viewer a single speaker named **Android XR Puck** even when the glasses are the active media output. In that case ScreenDock leaves the output choice to Android. It checks that the playing track reaches the expected output before sending card audio. If the panel reports **System media route (reported as Android XR Puck)**, listen in the glasses to confirm where the sound went.
@@ -37,6 +39,8 @@ Select the display in **Controls**, open **Application settings**, turn on **Dev
 If the viewer detects a signal and you hear silence, check Android’s media volume for the current output. See [audio troubleshooting](troubleshooting.md#audio-and-output-routing) for the complete check.
 
 ## Timing and tested behavior
+
+On the Android 14 phone emulator, denying microphone access or cancelling screen capture returned to the audio panel. Approving capture produced a screen frame and samples from both audio inputs. The panel reported completion and the projection and foreground service stopped. Recovery of audible output in physical Aura glasses still needs a wearer check. [Physical test procedure](hardware-test-matrix.md#verify-audio-and-av-offset)
 
 When multiple viewers turn off **Mix with other apps** with a matching Primary installed, one viewer holds Android media focus and forwards interruptions to the participating viewers. Each viewer plays its own card through its own AudioTrack and follows system routing. PCM conversion uses bounded linear interpolation with a queue-based drift adjustment capped at ±1,000 ppm. The output queue target starts at roughly 20 ms. With **Developer tools** on, enable **Allow a small audio alignment buffer** under **Controls → Application settings** to add up to 25 ms to that target based on the selected video’s recent receipt age. Those targets describe buffering policy. Actual A/V offset depends on the card, transport, display and Android output route.
 

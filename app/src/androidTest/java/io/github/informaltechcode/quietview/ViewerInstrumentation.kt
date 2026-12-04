@@ -193,6 +193,10 @@ class ViewerInstrumentation : Instrumentation() {
                 val picker = actionWindow(activity, "Retry glasses audio")
                 val selected = views(picker).filterIsInstance<RadioButton>().single { it.isChecked }
                 val retry = checkNotNull(find(picker, "Retry glasses audio"))
+                val recording = checkNotNull(find(picker, "Try screen recording to restore audio"))
+                check(recording.isEnabled && recording.parent === retry.parent)
+                val footer = retry.parent as ViewGroup
+                check(footer.indexOfChild(recording) == footer.indexOfChild(retry) + 1)
                 check(audio.selected == null && retry.isEnabled && retry.performClick())
                 check(views(picker).filterIsInstance<TextView>().any {
                     it.isShown && it.text.toString() == "Select a display with live video and supported USB audio first."

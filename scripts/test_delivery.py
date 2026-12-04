@@ -23,12 +23,18 @@ class SuiteManifestTest(unittest.TestCase):
             manifest_element("activity", [filter_], name=BASE_ID + ".ViewerActivity", exported="true"),
             manifest_element("service", name=BASE_ID + ".peer.ViewerPeerService", exported="true",
                              permission=viewer + ".PEER_ACCESS"),
+            manifest_element("service", name=BASE_ID + ".audio.AudioRecoveryService", exported="false",
+                             stopWithTask="true", foregroundServiceType="0xa0"),
         ])
         return manifest_element("manifest", [
             manifest_element("uses-permission", name="android.permission.CAMERA"),
             manifest_element("uses-permission", name="android.permission.ACCESS_NETWORK_STATE"),
             manifest_element("uses-permission", name="android.permission.INTERNET"),
             manifest_element("uses-permission", name="android.permission.HEAD_TRACKING"),
+            manifest_element("uses-permission", name="android.permission.RECORD_AUDIO"),
+            manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE"),
+            manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"),
+            manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE_MICROPHONE"),
             manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR"),
             manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR_SYSTEM"),
             *(manifest_element("uses-permission", name=peer + ".PEER_ACCESS") for peer in peers),
@@ -59,6 +65,8 @@ class SuiteManifestTest(unittest.TestCase):
                 self.assertEqual(set(viewer_access_policy(tree, child(tree, "application"), viewer)),
                                  {"android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE",
                                   "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
+                                  "android.permission.RECORD_AUDIO", "android.permission.FOREGROUND_SERVICE",
+                                  "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
                                   "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"}
                                  | {peer + ".PEER_ACCESS" for peer in peers})
 
@@ -69,7 +77,7 @@ class SuiteManifestTest(unittest.TestCase):
                 self.assertRejected()
 
     def test_additional_system_permission_rejected(self):
-        self.tree.children.append(manifest_element("uses-permission", name="android.permission.RECORD_AUDIO"))
+        self.tree.children.append(manifest_element("uses-permission", name="android.permission.POST_NOTIFICATIONS"))
         self.assertRejected()
 
     def test_wildcard_and_debug_peer_queries_rejected(self):
@@ -81,7 +89,14 @@ class SuiteManifestTest(unittest.TestCase):
         self.assertRejected()
 
     def test_missing_service_permission_rejected(self):
-        del child(self.app, "service").attrs[ANDROID + "permission"]
+        del self.service(".peer.ViewerPeerService").attrs[ANDROID + "permission"]
+        self.assertRejected()
+
+    def service(self, suffix):
+        return next(item for item in self.app.children if item.get("name") == BASE_ID + suffix)
+
+    def test_exported_capture_service_rejected(self):
+        self.service(".audio.AudioRecoveryService").attrs[ANDROID + "exported"] = "true"
         self.assertRejected()
 
     def test_other_broker_and_service_queries_rejected(self):
@@ -95,7 +110,7 @@ class SuiteManifestTest(unittest.TestCase):
         self.assertRejected()
 
     def test_peer_service_intent_filter_and_extra_component_rejected(self):
-        service = child(self.app, "service")
+        service = self.service(".peer.ViewerPeerService")
         service.children.append(manifest_element("intent-filter"))
         self.assertRejected()
         service.children.clear()

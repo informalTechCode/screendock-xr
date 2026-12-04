@@ -82,6 +82,8 @@ In **Check input**, silence the HDMI source and verify the incoming meter falls 
 
 If Aura goes silent after a hub reconnect, leave the hardware attached and note which apps are playing. Choose **Retry glasses audio** for a selected live card. Verify that its audio interface is released for at least five seconds while video continues, then reopened for the same display. Repeat after a failed audio start with video still live. Record the viewer’s route message, the media output selected by Android, and where the wearer hears the game. When the app sees only the **Android XR Puck** speaker name, check that Android keeps its media selection through the retry. If silence persists, open Play Store and return to ScreenDock. Record that listening result separately and compare the driver’s USB playback close and open times with both attempts.
 
+To test **Try screen recording to restore audio**, start with an audible game signal on the input meter and silence in the glasses. Leave the hub connected, approve the microphone and screen capture prompts, and wait for **Recording stopped**. Record where the wearer hears the game immediately afterward and one minute later. Note any change in Android’s selected output. Test the puck’s built-in recorder separately on a fresh occurrence of silence.
+
 For A/V offset, use an external tool that timestamps screen light and playback sound on one clock. Take a series of flash and click pairs near the beginning and end of the run. Report the sign convention, median, spread and drift across the interval. ScreenDock XR’s receipt and buffer diagnostics help interpret the result. The measurement should include the display and audio output path.
 
 ## Measure sustained load and optical latency

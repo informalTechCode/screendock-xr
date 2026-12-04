@@ -24,6 +24,8 @@ A card can be visible in the picker and granted to the app while its data interf
 
 ## Audio and output routing
 
+Under **Controls → Audio source**, **Try screen recording to restore audio** is available below **Retry glasses audio**. Grant microphone access and approve the screen capture. When ScreenDock reports that recording stopped, listen for the game in the glasses. [How the recording retry works](audio.md#choose-what-plays)
+
 1. Confirm the target display has live video. In **Controls → Audio source**, choose **Display 1 (automatic)** or the explicit entry for a supported live source. If the display is absent, its USB audio format or channel layout may be unsupported or ambiguous.
 2. Check that the HDMI source sends audio to the card. Try a known tone routed over HDMI. In **Check input**, read **Playback route**. A connected USB camera can become Android’s media output. If that happens, select your usual listening device in Android’s output controls if available, or disconnect the camera briefly to test. Check media volume on the new route.
 3. Open **Check input** and choose **Play test tone**. If you hear the tone while the selected audio stream reports silence, check the HDMI source’s mute, output and channel configuration. If the meter moves but the tone is also inaudible, check the current Android output route, media volume and audio focus.
