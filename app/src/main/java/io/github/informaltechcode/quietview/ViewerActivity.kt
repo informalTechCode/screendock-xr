@@ -195,7 +195,7 @@ class ViewerActivity : ComponentActivity() {
                 inputs.rescan()
                 pairing.tick()
                 if (!pairing.restoring && pendingWorkspaceEntry == null) {
-                    inputs.reconnectCards(hasWindowFocus()) { slot, card ->
+                    inputs.reconnectCards { slot, card ->
                         layout.visible.any { it.slot == slot } &&
                             pairing.owner(card.connectionKey) == null && otherDisplayUsing(slot, card) == null
                     }

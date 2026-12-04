@@ -29,7 +29,9 @@ class CaptureReconnectTest {
         val other = Card(8, "second")
         assertEquals(returning, original.returningCard(listOf(other, returning), Card::serial))
         assertNull(original.returningCard(listOf(other), Card::serial))
+        assertNull(original.returningCard(listOf(returning), Card::serial))
         assertNull(original.returningCard(listOf(returning, Card(10, "first")), Card::serial))
+        assertNull(original.returningCard(listOf(returning, Card(10)), Card::serial))
     }
 
     @Test fun unknownSerialCanWaitForPermissionButDifferentSerialIsRejected() {

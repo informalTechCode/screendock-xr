@@ -437,7 +437,7 @@ class InputController(
         changed()
     }
 
-    internal fun reconnectCards(canRequestPermission: Boolean, canUse: (Int, UsbDevice) -> Boolean) {
+    internal fun reconnectCards(canUse: (Int, UsbDevice) -> Boolean) {
         if (!visible || disconnected.isEmpty() || !cameraAllowed()) return
         val ready = reconnectInventory.ready(devices.mapTo(mutableSetOf()) { it.connectionKey }, SystemClock.elapsedRealtime())
         for ((index, waiting) in disconnected.toMap()) {
@@ -451,8 +451,8 @@ class InputController(
                 matches.isEmpty() -> "Waiting for the capture card to reconnect"
                 device == null || device.connectionKey in assignment.rejected -> "Select the input to confirm which capture card to use"
                 !canUse(index, device) -> "Waiting for the capture card to become available"
-                !stillGranted(device) && (!canRequestPermission || slots.any { it.status == InputStatus.PERMISSION }) ->
-                    "Tap this viewer to approve USB access"
+                !stillGranted(device) && slots.any { it.status == InputStatus.PERMISSION } ->
+                    "Waiting for the current USB access prompt"
                 else -> {
                     startSelection(index, device, assignment.preference, assignment.mode, reconnect = assignment)
                     continue
