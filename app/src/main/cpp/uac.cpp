@@ -19,7 +19,10 @@ struct Audio {
     int rate;
     int previous_rate;
     int sample_frame;
+    bool rate_control;
     bool rate_changed;
+    bool retry_idle_alternate;
+    bool missing_submit_endpoint;
     int64_t last_data;
     unsigned char* output;
 };
@@ -48,6 +51,20 @@ int get_clock_rate(const Audio* stream, int clock) {
     return rate == 44100 || rate == 48000 ? static_cast<int>(rate) : -ERANGE;
 }
 
+int configure_endpoint_rate(Audio* stream) {
+    const int previous = get_endpoint_rate(stream);
+    if (previous < 0) return previous;
+    if (previous < 8000 || previous > 384000) return -EPROTO;
+    if (previous == stream->rate) return 0;
+
+    const int result = set_rate(stream, stream->rate);
+    if (result < 0) return result;
+    if (!stream->rate_changed) stream->previous_rate = previous;
+    stream->rate_changed = true;
+    const int actual = get_endpoint_rate(stream);
+    return actual == stream->rate ? 0 : (actual < 0 ? actual : -ERANGE);
+}
+
 void close_audio(Audio* stream) {
     usb_quiesce(&stream->pipe);
     if (stream->rate_changed) set_rate(stream, stream->previous_rate);
@@ -73,6 +90,9 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
         if (rate < 0) return rate;
     }
     stream->rate = rate;
+    stream->rate_control = rate_control;
+    stream->retry_idle_alternate = clock == 0 && stream->pipe.kernel_handoff &&
+        stream->pipe.original_control_interface == control_interface;
 
     const int speed = usb_speed(&stream->pipe);
     int packets = kPackets;
@@ -89,15 +109,8 @@ int start_audio(Audio* stream, int alternate, int endpoint, int packet_bytes, in
     status = usb_alternate(&stream->pipe, alternate);
     if (status < 0) return status;
     if (rate_control) {
-        stream->previous_rate = get_endpoint_rate(stream);
-        if (stream->previous_rate < 0) return stream->previous_rate;
-        if (stream->previous_rate < 8000 || stream->previous_rate > 384000) return -EPROTO;
-        if (rate != stream->previous_rate) {
-            status = set_rate(stream, rate);
-            if (status < 0) return status;
-            stream->rate_changed = true;
-            if (get_endpoint_rate(stream) != rate) return -ERANGE;
-        }
+        status = configure_endpoint_rate(stream);
+        if (status < 0) return status;
     }
     stream->output = static_cast<unsigned char*>(malloc(kMaxPacketBytes * kPackets));
     if (stream->output == nullptr) return -ENOMEM;
@@ -152,6 +165,7 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
 
     if (stream->last_data == 0) stream->last_data = monotonic_nanos();
     const int scheduled = usb_replenish(pipe);
+    stream->missing_submit_endpoint = scheduled == -ENOENT;
     if (scheduled < 0) return scheduled;
     UsbRequest* request = nullptr;
     const int timeout = scheduled > 0 ? kPressurePollMillis : kReadPollMillis;
@@ -181,6 +195,26 @@ Java_io_github_informaltechcode_quietview_capture_NativePcm_readAudio(
     env->SetByteArrayRegion(destination, 0, bytes, reinterpret_cast<const jbyte*>(stream->output));
     env->SetLongArrayRegion(time, 0, 1, &timestamp);
     return bytes;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_informaltechcode_quietview_capture_NativePcm_restoreIdleAlternate(JNIEnv*, jobject, jlong handle) {
+    auto* stream = from_handle(handle);
+    auto* pipe = &stream->pipe;
+    if (!stream->missing_submit_endpoint || !stream->retry_idle_alternate) return -ENOENT;
+    stream->retry_idle_alternate = false;
+
+    // A prior ALSA capture can finish closing after the UAC1 stream handoff and select alt 0.
+    // Drain our requests before switching. Leave any active alternate and the control owner alone.
+    usb_quiesce(pipe);
+    for (int index = 0; index < pipe->request_count; ++index) {
+        if (pipe->requests[index].pending) return -ENOENT;
+    }
+    unsigned char active = 0xff;
+    if (usb_control(pipe, 0x81, 0x0a, 0, pipe->interface_id, &active, 1) != 1 || active != 0) return -ENOENT;
+    const int status = usb_alternate(pipe, pipe->alternate);
+    if (status < 0) return status;
+    return stream->rate_control ? configure_endpoint_rate(stream) : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL

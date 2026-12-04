@@ -4,10 +4,12 @@ package io.github.informaltechcode.quietview
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Binder
 import android.os.Bundle
 import android.os.Parcel
@@ -63,11 +65,14 @@ internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() = mainCal
         val mode = ModePreference(VideoFormat.MJPEG, 1920, 1080, 333_333)
         val identity = CaptureCardIdentity(card.vendorId, card.productId, "fixture-a", false)
         val slot = inputs.slots[1]
-        slot.device = card
-        slot.cardIdentity = identity
-        slot.status = InputStatus.ACTIVE
-        slot.preference = mode
-        slot.openingMode = mode
+        fun assign(assignment: CaptureCardIdentity) {
+            slot.device = card
+            slot.cardIdentity = assignment
+            slot.status = InputStatus.ACTIVE
+            slot.preference = mode
+            slot.openingMode = mode
+        }
+        assign(identity)
         inputs.rescan()
         val waiting = field(inputs, "disconnected") as Map<*, *>
         check(slot.status == InputStatus.DETACHED && slot.device == null && inputs.source(1) == null)
@@ -79,6 +84,20 @@ internal fun ViewerInstrumentation.checkCaptureDetachKeepsAssignment() = mainCal
         inputs.stop(1)
         inputs.rescan()
         check(waiting.isEmpty() && slot.status == InputStatus.EMPTY)
+
+        val twin = identity.copy(portPath = "hub/2").observeModel(listOf(identity.serial, identity.serial))
+        assign(twin)
+        inputs.hide()
+        val receiver = field(inputs, "events") as BroadcastReceiver
+        fun detached(device: UsbDevice) = receiver.onReceive(targetContext,
+            Intent(UsbManager.ACTION_USB_DEVICE_DETACHED).putExtra(UsbManager.EXTRA_DEVICE, device))
+        detached(setupCard(998))
+        check(slot.status == InputStatus.PAUSED && waiting.isEmpty())
+        detached(card)
+        check(slot.status == InputStatus.DETACHED && slot.device == null)
+        check(waiting[1] == ReconnectInput(twin, mode, mode))
+        inputs.show()
+        check(waiting[1] == ReconnectInput(twin, mode, mode))
     } finally {
         inputs.close()
     }

@@ -56,7 +56,7 @@ See [audio compatibility and timing](audio.md) for the supported UAC formats and
 
 | Symptom | What to check |
 | --- | --- |
-| Companion stops when you leave its window | Keep both windows visible in an OS multi-window layout or Aura Home Space for continuous capture. A fully backgrounded viewer releases capture and reopens its assigned card when visible and unlocked. If the card was reconnected or its grant expired, use **Select input** in Companion. |
+| Companion stops when you leave its window | Keep both windows visible in an OS multi-window layout or Aura Home Space for continuous capture. A fully backgrounded viewer releases capture and reopens its assigned card when visible and unlocked. After a hub replug, a visible viewer requests USB access when it recognizes the returning card. Keep identical cards in their original hub ports. Use **Select input** if Android cannot identify the port. |
 | Only one floating workspace opens on Aura | One app can own Full Space. Add displays within that app or open Primary, Companion and Companion 2 in Home Space for three independent windows. |
 | **Workspace unavailable** names a viewer that could not confirm release | Update all installed ScreenDock viewers to the same build and try entering the workspace again. You can reopen a viewer that already closed from the app launcher. |
 | A paired setup cannot restore both displays | Install matching releases of both viewers. In Home Space, keep both windows visible, check each card’s USB grant and choose any missing or ambiguous assignments. |

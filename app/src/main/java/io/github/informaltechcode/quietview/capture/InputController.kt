@@ -91,6 +91,8 @@ class InputController(
     private val warned = mutableSetOf<String>()
     private val paused = mutableMapOf<Int, ResumeInput>()
     private val disconnected = mutableMapOf<Int, ReconnectInput>()
+    private data class AttachmentPort(val granted: Boolean, val path: String?)
+    private val attachmentPorts = mutableMapOf<String, AttachmentPort>()
     private val reconnectInventory = StableCaptureInventory()
     private var resumeDeadline = 0L
     private var lastToast = 0L
@@ -117,7 +119,31 @@ class InputController(
     }
 
     private val events = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                val key = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.connectionKey
+                if (key != null) {
+                    attachmentPorts.remove(key)
+                    for ((index, waiting) in disconnected.toMap()) {
+                        disconnected[index] = waiting.forgetAttachment(key)
+                    }
+                    for (slot in slots) {
+                        slot.verifyingReconnect = slot.verifyingReconnect?.forgetAttachment(key)
+                        val resume = paused[slot.index]
+                        val verifying = resume?.verifying?.forgetAttachment(key)
+                        if (resume != null && verifying !== resume.verifying) {
+                            paused[slot.index] = resume.copy(verifying = verifying)
+                        }
+                        if (resume != null && resume.attachment == key) {
+                            val waiting = verifying ?: resume.reconnect()
+                            if (waiting != null) waitForReconnect(slot, waiting) else stop(slot.index, InputStatus.DETACHED)
+                        } else if (visible && slot.device?.connectionKey == key) {
+                            detach(slot)
+                        }
+                    }
+                }
+            }
             if (visible) rescan()
         }
     }
@@ -211,7 +237,11 @@ class InputController(
     fun name(device: UsbDevice): String {
         val choice = devices.indexOfFirst { it.deviceName == device.deviceName } + 1
         val deviceLabel = device.productName?.take(60)?.filterNot(Char::isISOControl)?.trim()
-        return if (!deviceLabel.isNullOrBlank()) "USB $choice · $deviceLabel" else "USB capture card $choice"
+        val label = if (!deviceLabel.isNullOrBlank()) "USB $choice · $deviceLabel" else "USB capture card $choice"
+        if (devices.count { it.vendorId == device.vendorId && it.productId == device.productId } > 1) {
+            portOf(device)?.let { return "$label · port ${it.substringAfterLast('/')}" }
+        }
+        return label
     }
 
     fun select(index: Int, device: UsbDevice) {
@@ -257,7 +287,7 @@ class InputController(
             } catch (_: SecurityException) {
                 pending.cancel()
                 slot.permissionIntent = null
-                stop(index, InputStatus.DENIED)
+                stopUnavailable(slot, device)
             }
             changed()
         }
@@ -336,6 +366,7 @@ class InputController(
         val attached = if (hostAvailable) requireNotNull(usb).deviceList.values else emptyList()
         attachedDeviceCount = attached.size
         devices = UvcCapture.devices(attached)
+        attachmentPorts.keys.retainAll(devices.mapTo(mutableSetOf()) { it.connectionKey })
         val names = devices.mapTo(mutableSetOf()) { it.deviceName }
         warned.retainAll(names)
         for (slot in slots) {
@@ -350,12 +381,15 @@ class InputController(
                     paused.remove(slot.index)
                     slot.device = device
                     slot.cardIdentity = resume.identity
-                    slot.verifyingReconnect = resume.verifying
+                    val waiting = resume.verifying ?: resume.reconnect()
+                    slot.verifyingReconnect = waiting
                     slot.preference = resume.preference
                     slot.openingMode = resume.mode
                     slot.descriptorChoice = null
                     slot.requireExactMode = false
-                    if (stillGranted(device)) openGranted(slot, device, resuming = true) else stopUnavailable(slot, device)
+                    if (stillGranted(device)) openGranted(slot, device, resuming = true)
+                    else if (waiting != null) waitForReconnect(slot, waiting)
+                    else stopUnavailable(slot, device)
                 }
                 continue
             }
@@ -393,7 +427,13 @@ class InputController(
                 }
             }
             slot.cardIdentity?.let { identity ->
-                if (!identity.modelSeenTwice && modelCards(identity).size > 1) slot.cardIdentity = identity.copy(modelSeenTwice = true)
+                if (slot.verifyingReconnect == null && slot.status == InputStatus.ACTIVE) {
+                    val siblings = modelCards(identity)
+                    if (siblings.size > 1 && (identity.serialHistory != CaptureSerialHistory.DUPLICATED ||
+                            siblings.size > identity.maxModelCount)) {
+                        slot.cardIdentity = identity.observeModel(siblings.map(::grantedSerial))
+                    }
+                }
             }
         }
         changed()
@@ -410,17 +450,35 @@ class InputController(
     private fun openGranted(slot: Slot, device: UsbDevice, resuming: Boolean = slot.verifyingReconnect != null) {
         val reconnect = slot.verifyingReconnect
         val serial = grantedSerial(device)
-        if (reconnect?.identity?.serial?.let { it != serial } == true) {
+        // A hub reset can reuse the same bus address for the other copy of a card.
+        // Read this attachment again after its grant before opening either streaming interface.
+        attachmentPorts.remove(device.connectionKey)
+        val port = portOf(device)
+        val previous = reconnect?.identity ?: slot.cardIdentity
+        val identity = previous ?: CaptureCardIdentity(device.vendorId, device.productId, serial, false)
+        val siblings = modelCards(identity)
+        val missingSerialProof = identity.serial != null && serial == null && (port == null || port != identity.portPath)
+        if (reconnect != null && (missingSerialProof ||
+                identity.returningCard(siblings, ::grantedSerial, ::portOf, allowUnverifiedPort = false)?.connectionKey != device.connectionKey)) {
             waitForReconnect(slot, reconnect.copy(rejected = reconnect.rejected + device.connectionKey))
-            slot.detail = "This card differs from the previous assignment. Select the input to switch cards."
+            slot.detail = "Waiting for the capture card assigned to this display"
             changed()
             return
         }
-        val identity = CaptureCardIdentity(device.vendorId, device.productId, serial ?: slot.cardIdentity?.serial,
-            slot.cardIdentity?.modelSeenTwice == true)
-        slot.cardIdentity = identity.copy(modelSeenTwice = identity.modelSeenTwice || modelCards(identity).size > 1)
+        slot.cardIdentity = identity.copy(serial = serial ?: identity.serial, portPath = port)
+            .observeModel(siblings.map(::grantedSerial))
         slot.verifyingReconnect = null
         open(slot, resuming = resuming)
+    }
+
+    private fun portOf(device: UsbDevice): String? {
+        val key = device.connectionKey
+        val granted = usb?.hasPermission(device) == true && visible && cameraAllowed()
+        attachmentPorts[key]?.let { if (it.granted == granted) return it.path }
+        val port = if (granted) UsbPortTopology.portPath(usb, device)
+            else UsbPortTopology.attachedPort(device)
+        attachmentPorts[key] = AttachmentPort(granted, port)
+        return port
     }
 
     private fun detach(slot: Slot) {
@@ -442,11 +500,18 @@ class InputController(
         val ready = reconnectInventory.ready(devices.mapTo(mutableSetOf()) { it.connectionKey }, SystemClock.elapsedRealtime())
         for ((index, waiting) in disconnected.toMap()) {
             val matches = modelCards(waiting.identity)
-            val assignment = if (matches.size > 1 && !waiting.identity.modelSeenTwice) {
-                waiting.copy(identity = waiting.identity.copy(modelSeenTwice = true)).also { disconnected[index] = it }
-            } else waiting
             if (!ready) continue
-            val device = assignment.identity.returningCard(matches, ::grantedSerial)
+            val identity = waiting.identity.observeModel(matches.map(::grantedSerial), assigned = false)
+            val assignment = waiting.copy(identity = identity, rejected = waiting.rejected.intersect(matches.map { it.connectionKey }.toSet()))
+            disconnected[index] = assignment
+            val identified = identity.returningCard(matches, ::grantedSerial, ::portOf)
+            // Some Android builds reveal hub topology only on an authorized USB descriptor.
+            // Android can prompt for each matching candidate once. openGranted verifies the
+            // port before capture starts, including when two viewers are looking at the same twin.
+            val device = identified ?: matches.firstOrNull { candidate ->
+                identity.portPath != null && candidate.connectionKey !in assignment.rejected &&
+                    !stillGranted(candidate) && portOf(candidate) == null && canUse(index, candidate)
+            }
             val message = when {
                 matches.isEmpty() -> "Waiting for the capture card to reconnect"
                 device == null || device.connectionKey in assignment.rejected -> "Select the input to confirm which capture card to use"
@@ -474,7 +539,15 @@ class InputController(
     }
 
     private fun stopUnavailable(slot: Slot, device: UsbDevice) {
-        if (connected(device)) stop(slot.index, InputStatus.DENIED) else detach(slot)
+        val waiting = slot.verifyingReconnect
+        when {
+            !connected(device) -> detach(slot)
+            waiting == null -> stop(slot.index, InputStatus.DENIED)
+            else -> {
+                waitForReconnect(slot, waiting.copy(rejected = waiting.rejected + device.connectionKey))
+                setupNotice(slot.index, "USB access was declined. Select the input to try this card again.")
+            }
+        }
     }
 
     private fun open(slot: Slot, retriesUsed: Int = 0, resuming: Boolean = false) {
@@ -647,7 +720,9 @@ internal data class ReconnectInput(
     val preference: ModePreference?,
     val mode: ModePreference?,
     val rejected: Set<String> = emptySet(),
-)
+) {
+    fun forgetAttachment(key: String) = if (key in rejected) copy(rejected = rejected - key) else this
+}
 
 private fun Bundle.putMode(key: String, mode: ModePreference?) {
     if (mode == null) return

@@ -81,7 +81,12 @@ class UacSession internal constructor(
         require(destination.size >= mode.minimumReadBytes)
         if (handle == 0L) return 0
         checkAccess()
-        val bytes = NativePcm.readAudio(handle, destination, time)
+        var bytes = NativePcm.readAudio(handle, destination, time)
+        if (bytes == -2) {
+            checkAccess(force = true)
+            val restored = NativePcm.restoreIdleAlternate(handle)
+            bytes = if (restored == 0) NativePcm.readAudio(handle, destination, time) else restored
+        }
         try {
             checkAccess()
         } catch (failure: UsbStreamException) {
@@ -90,7 +95,7 @@ class UacSession internal constructor(
         }
         if (bytes < 0) {
             close()
-            throw audioError(-bytes)
+            throw audioError(-bytes, reading = true)
         }
         if (bytes > 0) lastReadNanos = time[0]
         return bytes
@@ -103,9 +108,9 @@ class UacSession internal constructor(
         }
     }
 
-    internal fun checkAccess() {
+    internal fun checkAccess(force: Boolean = false) {
         val now = System.nanoTime()
-        if (now < checkAtNanos) return
+        if (!force && now < checkAtNanos) return
         // On Android versions with microphone privacy, USB permission for audio-capture devices
         // incorporates that privacy state. An already-open FD must not outlive its grant.
         val allowed = try { permission() } catch (_: RuntimeException) { false }
@@ -117,15 +122,18 @@ class UacSession internal constructor(
     }
 }
 
-private fun audioError(error: Int): UsbStreamException = UsbStreamException(error, when (error) {
+private fun audioError(error: Int, reading: Boolean = false): UsbStreamException = UsbStreamException(error, when (error) {
     1, 13 -> "USB audio access was denied by Android or microphone privacy."
+    2 -> if (reading) "The selected USB audio endpoint became unavailable while reading (error 2)."
+        else "The selected USB audio interface or endpoint was unavailable during setup (error 2)."
     16 -> "USB audio is busy or reserved by the Android audio driver."
     19, 108 -> "The selected USB audio device was disconnected."
     28 -> "There is insufficient USB bandwidth for this audio mode."
     34 -> "The selected card could not provide 44.1 or 48 kHz PCM."
     110 -> "The selected USB audio input timed out."
     2002 -> "The Android USB audio driver owns this card’s audio interface."
-    else -> "The selected card could not start direct USB audio (error $error)."
+    else -> if (reading) "The selected card could not read direct USB audio (error $error)."
+        else "The selected card could not start direct USB audio (error $error)."
 })
 
 internal object NativePcm {
@@ -139,5 +147,6 @@ internal object NativePcm {
     external fun audioRate(handle: Long): Int
     external fun audioKernelHandoff(handle: Long): Boolean
     external fun readAudio(handle: Long, destination: ByteArray, timestamp: LongArray): Int
+    external fun restoreIdleAlternate(handle: Long): Int
     external fun closeAudio(handle: Long)
 }
