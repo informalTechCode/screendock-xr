@@ -31,13 +31,36 @@ import io.github.informaltechcode.quietview.R
 import kotlin.concurrent.thread
 
 internal enum class RecoveryStatus(val message: String) {
-    READY("Briefly captures the screen, device audio and microphone with your approval. Nothing is saved."),
+    READY("Captures the screen, device audio and microphone for 10 seconds after all three start. Nothing is saved."),
     STARTING("Waiting for the first screen frame, device audio and microphone samples…"),
+    RECORDING("Recording screen, device audio and microphone for 10 seconds…"),
     FINISHED("Recording stopped. Check whether you can hear audio in the glasses."),
     CANCELLED("Screen recording was cancelled."),
     MIC_REQUIRED("Microphone access is needed for this retry. You can allow it in Android app permissions."),
     UNAVAILABLE("Android could not start screen recording with device audio and microphone."),
-    TIMED_OUT("Recording stopped before all three inputs delivered data."),
+    TIMED_OUT("Recording stopped before all three inputs delivered data.");
+
+    val active get() = this == STARTING || this == RECORDING
+}
+
+internal class RecoveryCaptureWindow(private val startedAt: Long) {
+    private var hasFrame = false
+    private var hasDeviceAudio = false
+    private var hasMicrophone = false
+    private var recordingSince: Long? = null
+
+    fun update(now: Long, frame: Boolean, deviceAudio: Boolean, microphone: Boolean): RecoveryStatus {
+        recordingSince?.let { since ->
+            return if (now - since >= 10_000L) RecoveryStatus.FINISHED else RecoveryStatus.RECORDING
+        }
+        if (now - startedAt >= 30_000L) return RecoveryStatus.TIMED_OUT
+        hasFrame = hasFrame || frame
+        hasDeviceAudio = hasDeviceAudio || deviceAudio
+        hasMicrophone = hasMicrophone || microphone
+        if (!(hasFrame && hasDeviceAudio && hasMicrophone)) return RecoveryStatus.STARTING
+        recordingSince = now
+        return RecoveryStatus.RECORDING
+    }
 }
 
 class AudioRecoveryService : Service() {
@@ -47,7 +70,7 @@ class AudioRecoveryService : Service() {
         internal val status = MutableLiveData(RecoveryStatus.READY)
 
         internal fun start(context: Context, grant: Intent) {
-            if (status.value == RecoveryStatus.STARTING) return
+            if (status.value?.active == true) return
             status.value = RecoveryStatus.STARTING
             try {
                 context.startForegroundService(Intent(context, AudioRecoveryService::class.java).putExtra(GRANT, grant))
@@ -90,7 +113,7 @@ class AudioRecoveryService : Service() {
 
         thread(name = "Audio recovery capture") {
             val result = try {
-                captureUntilStarted(grant)
+                captureForRecovery(grant)
             } catch (_: RuntimeException) {
                 if (interrupted) RecoveryStatus.CANCELLED else RecoveryStatus.UNAVAILABLE
             }
@@ -109,7 +132,7 @@ class AudioRecoveryService : Service() {
         super.onDestroy()
     }
 
-    private fun captureUntilStarted(grant: Intent): RecoveryStatus {
+    private fun captureForRecovery(grant: Intent): RecoveryStatus {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return RecoveryStatus.MIC_REQUIRED
         }
@@ -140,7 +163,7 @@ class AudioRecoveryService : Service() {
                     mic.startRecording()
                     check(device.recordingState == AudioRecord.RECORDSTATE_RECORDING &&
                         mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                    return waitForCapture(frames, device, mic)
+                    return runCapture(frames, device, mic)
                 } finally {
                     display.release()
                 }
@@ -153,24 +176,26 @@ class AudioRecoveryService : Service() {
         }
     }
 
-    private fun waitForCapture(frames: ImageReader, device: AudioRecord, mic: AudioRecord): RecoveryStatus {
-        val deadline = SystemClock.elapsedRealtime() + 8000
-        val buffer = ShortArray(1024)
-        var gotFrame = false
-        var gotDevice = false
-        var gotMic = false
+    private fun runCapture(frames: ImageReader, device: AudioRecord, mic: AudioRecord): RecoveryStatus {
+        val timing = RecoveryCaptureWindow(SystemClock.elapsedRealtime())
+        val buffer = ShortArray(4096)
+        var previous = RecoveryStatus.STARTING
         fun receivedSamples(record: AudioRecord): Boolean {
             val count = record.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
             check(count >= 0)
             return count > 0
         }
-        while (!interrupted && SystemClock.elapsedRealtime() < deadline) {
-            if (!gotFrame) frames.acquireLatestImage()?.use { gotFrame = true }
-            if (!gotDevice) gotDevice = receivedSamples(device)
-            if (!gotMic) gotMic = receivedSamples(mic)
-            if (gotFrame && gotDevice && gotMic && !interrupted) return RecoveryStatus.FINISHED
+        while (!interrupted) {
+            val frame = frames.acquireLatestImage()?.use { true } ?: false
+            val deviceAudio = receivedSamples(device)
+            val microphone = receivedSamples(mic)
+            val state = timing.update(SystemClock.elapsedRealtime(), frame, deviceAudio, microphone)
+            if (interrupted) break
+            if (!state.active) return state
+            if (state != previous) main.post { if (!interrupted) status.value = state }
+            previous = state
             SystemClock.sleep(20)
         }
-        return if (interrupted) RecoveryStatus.CANCELLED else RecoveryStatus.TIMED_OUT
+        return RecoveryStatus.CANCELLED
     }
 }

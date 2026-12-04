@@ -842,7 +842,7 @@ class ViewerActivity : ComponentActivity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         val observer = Observer<RecoveryStatus> { state ->
-            record.isEnabled = state != RecoveryStatus.STARTING
+            record.isEnabled = !state.active
             recordingNote.text = state.message
         }
         val picker = dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot), footer = glassesControls) { choice ->
