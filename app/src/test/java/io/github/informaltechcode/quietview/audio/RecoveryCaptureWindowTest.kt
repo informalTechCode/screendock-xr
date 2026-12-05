@@ -5,13 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RecoveryCaptureWindowTest {
-    @Test fun firstFrameStartsTenSecondHoldEvenWithoutFurtherFrames() {
+    @Test fun firstFrameStartsThreeSecondHoldEvenWithoutFurtherFrames() {
         val window = RecoveryCaptureWindow(100)
         assertEquals(RecoveryStatus.STARTING, window.update(30_098, false))
         assertEquals(RecoveryStatus.RECORDING, window.update(30_099, true))
-        assertEquals(RecoveryStatus.RECORDING, window.update(35_099, true))
-        assertEquals(RecoveryStatus.RECORDING, window.update(40_098, false))
-        assertEquals(RecoveryStatus.FINISHED, window.update(40_099, false))
+        assertEquals(RecoveryStatus.RECORDING, window.update(31_099, true))
+        assertEquals(RecoveryStatus.RECORDING, window.update(33_098, false))
+        assertEquals(RecoveryStatus.FINISHED, window.update(33_099, false))
     }
 
     @Test fun startupTimesOutWithoutAScreenFrame() {

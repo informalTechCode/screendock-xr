@@ -35,10 +35,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal enum class RecoveryStatus(val message: String) {
-    READY("Requests device audio and microphone, then records for 10 seconds after the first screen frame. Nothing is saved."),
+    READY("Requests device audio and microphone, then records for 3 seconds after the first screen frame. Nothing is saved."),
     COUNTDOWN("Screen recording starts in 3 seconds…"),
     STARTING("Starting device audio and microphone and waiting for a screen frame…"),
-    RECORDING("Screen recording is active for 10 seconds…"),
+    RECORDING("Screen recording is active for 3 seconds…"),
     FINISHED("Recording stopped. Check whether you can hear audio in the glasses."),
     FINISHED_DEVICE_ONLY("Recording stopped. Only device audio was available at the end. Check for sound in the glasses."),
     FINISHED_MIC_ONLY("Recording stopped. Only the microphone was available at the end. Check for sound in the glasses."),
@@ -56,7 +56,7 @@ internal class RecoveryCaptureWindow(private val startedAt: Long) {
 
     fun update(now: Long, frame: Boolean): RecoveryStatus {
         recordingSince?.let { since ->
-            return if (now - since >= 10_000L) RecoveryStatus.FINISHED else RecoveryStatus.RECORDING
+            return if (now - since >= 3_000L) RecoveryStatus.FINISHED else RecoveryStatus.RECORDING
         }
         if (now - startedAt >= 30_000L) return RecoveryStatus.TIMED_OUT
         if (!frame) return RecoveryStatus.STARTING
@@ -240,7 +240,7 @@ class AudioRecoveryService : Service() {
                 RecoveryStatus.FINISHED -> return recoveryResult(device.hasSamples, mic.hasSamples)
                 RecoveryStatus.TIMED_OUT -> return state
                 else -> if (state != previous) {
-                    Log.i(TAG, "Screen frame received, starting ten-second recovery window")
+                    Log.i(TAG, "Screen frame received, starting three-second recovery window")
                     main.post { if (!interrupted) status.value = state }
                 }
             }
