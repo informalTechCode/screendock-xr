@@ -207,8 +207,23 @@ class ViewerActivity : ComponentActivity() {
         }
     }
     private val recoveryMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && unlockedScreen()) requestRecoveryConsent()
+        if (granted && unlockedScreen()) requestRecoveryNotificationAccess()
         else AudioRecoveryService.status.value = RecoveryStatus.MIC_REQUIRED
+    }
+    private val recoveryNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (unlockedScreen()) requestRecoveryConsent()
+        else AudioRecoveryService.status.value = RecoveryStatus.CANCELLED
+    }
+    private fun requestRecoveryNotificationAccess() {
+        val asked = "asked_recovery_notifications"
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !viewerPreferences.getBoolean(asked, false)) {
+            viewerPreferences.edit { putBoolean(asked, true) }
+            recoveryNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            requestRecoveryConsent()
+        }
     }
     private val refresh = object : Runnable {
         override fun run() {
@@ -833,7 +848,7 @@ class ViewerActivity : ComponentActivity() {
         }
         val record = dialogs.action(glassesControls, "Try screen recording to restore audio") {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                requestRecoveryConsent()
+                requestRecoveryNotificationAccess()
             } else {
                 recoveryMicrophone.launch(Manifest.permission.RECORD_AUDIO)
             }

@@ -13,12 +13,12 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.ImageReader
-import android.media.MediaActionSound
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -27,6 +27,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.MutableLiveData
 import io.github.informaltechcode.quietview.R
@@ -39,6 +40,7 @@ internal enum class RecoveryStatus(val message: String) {
     COUNTDOWN("Screen recording starts in 3 seconds…"),
     STARTING("Starting device audio and microphone and waiting for a screen frame…"),
     RECORDING("Screen recording is active for 3 seconds…"),
+    FINISHING("Recording stopped. Sending the completion notification…"),
     FINISHED("Recording stopped. Check whether you can hear audio in the glasses."),
     FINISHED_DEVICE_ONLY("Recording stopped. Only device audio was available at the end. Check for sound in the glasses."),
     FINISHED_MIC_ONLY("Recording stopped. Only the microphone was available at the end. Check for sound in the glasses."),
@@ -48,7 +50,9 @@ internal enum class RecoveryStatus(val message: String) {
     UNAVAILABLE("Android could not start screen recording."),
     TIMED_OUT("Recording stopped before Android delivered a screen frame.");
 
-    val active get() = this == COUNTDOWN || this == STARTING || this == RECORDING
+    val active get() = this == COUNTDOWN || this == STARTING || this == RECORDING || this == FINISHING
+    val completed get() = this == FINISHED || this == FINISHED_DEVICE_ONLY ||
+        this == FINISHED_MIC_ONLY || this == FINISHED_SCREEN_ONLY
 }
 
 internal class RecoveryCaptureWindow(private val startedAt: Long) {
@@ -78,6 +82,8 @@ private const val SAMPLE_RATE = 44_100
 class AudioRecoveryService : Service() {
     companion object {
         private const val CHANNEL = "audio_recovery"
+        private const val COMPLETION_CHANNEL = "audio_recovery_complete"
+        private const val COMPLETION_ID = 2
         private const val GRANT = "projection_grant"
         internal val status = MutableLiveData(RecoveryStatus.READY)
 
@@ -98,6 +104,32 @@ class AudioRecoveryService : Service() {
     private val interrupted get() = stopped.count == 0L
     private var running = false
     private var outcome = RecoveryStatus.CANCELLED
+    private val notifyCompletion = Runnable {
+        try {
+            if (Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                val manager = getSystemService(NotificationManager::class.java)
+                val channel = NotificationChannel(COMPLETION_CHANNEL, "Audio troubleshooting results",
+                    NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(Settings.System.DEFAULT_NOTIFICATION_URI, AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                }
+                manager.createNotificationChannel(channel)
+                manager.notify(COMPLETION_ID, Notification.Builder(this, COMPLETION_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_viewer)
+                    .setContentTitle("Audio troubleshooting finished")
+                    .setContentText(outcome.message)
+                    .setStyle(Notification.BigTextStyle().bigText(outcome.message))
+                    .build())
+                Log.i(TAG, "Posted recording completion notification")
+            }
+        } catch (failure: RuntimeException) {
+            Log.w(TAG, "Completion notification unavailable", failure)
+        } finally {
+            stopSelf()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -134,14 +166,23 @@ class AudioRecoveryService : Service() {
                 if (interrupted) RecoveryStatus.CANCELLED else RecoveryStatus.UNAVAILABLE
             }
             main.post {
+                if (!running) return@post
                 outcome = result
-                stopSelf()
+                if (result.completed && getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                    // The puck plays its notification about a second after its recorder stop cue.
+                    status.value = RecoveryStatus.FINISHING
+                    main.postDelayed(notifyCompletion, 1_000L)
+                } else {
+                    stopSelf()
+                }
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        running = false
+        main.removeCallbacks(notifyCompletion)
         stopped.countDown()
         stopForeground(STOP_FOREGROUND_REMOVE)
         status.value = outcome
@@ -157,18 +198,15 @@ class AudioRecoveryService : Service() {
         val callback = object : MediaProjection.Callback() {
             override fun onStop() { stopped.countDown() }
         }
-        val sounds = try { MediaActionSound() } catch (failure: RuntimeException) {
-            Log.w(TAG, "Recording cues unavailable", failure)
-            null
-        }
-        var playedCue = false
+        var sounds: RecoveryRecordingSounds? = null
+        var frames: ImageReader? = null
+        var display: VirtualDisplay? = null
+        var device: RecoveryAudioInput? = null
+        var mic: RecoveryAudioInput? = null
         try {
             projection.registerCallback(callback, main)
             main.post { if (!interrupted) status.value = RecoveryStatus.COUNTDOWN }
-            sounds?.withCue {
-                load(MediaActionSound.START_VIDEO_RECORDING)
-                load(MediaActionSound.STOP_VIDEO_RECORDING)
-            }
+            sounds = RecoveryRecordingSounds()
             try {
                 if (stopped.await(3, TimeUnit.SECONDS)) return RecoveryStatus.CANCELLED
             } catch (_: InterruptedException) {
@@ -179,53 +217,47 @@ class AudioRecoveryService : Service() {
             val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO).setSampleRate(SAMPLE_RATE).build()
             // A tiny surface is sufficient to confirm that the compositor delivered a frame.
-            ImageReader.newInstance(64, 64, PixelFormat.RGBA_8888, 2).use { frames ->
-                val display = projection.createVirtualDisplay("Audio troubleshooting", frames.width, frames.height,
-                    resources.displayMetrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    frames.surface, null, null) ?: return RecoveryStatus.UNAVAILABLE
-                try {
-                    val timing = RecoveryCaptureWindow(SystemClock.elapsedRealtime())
-                    // Prepare both recorders before starting either, so Android negotiates the pair together.
-                    RecoveryAudioInput("Device audio") {
-                        val playback = AudioPlaybackCaptureConfiguration.Builder(projection)
-                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
-                        AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(playback).build()
-                    }.use { device ->
-                        RecoveryAudioInput("Microphone") {
-                            val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                                AudioFormat.ENCODING_PCM_16BIT)
-                            check(minimum > 0) { "Invalid microphone buffer size: $minimum" }
-                            AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(minimum * 2)
-                                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION).build()
-                        }.use { mic ->
-                            if (interrupted) return RecoveryStatus.CANCELLED
-                            device.start()
-                            if (interrupted) return RecoveryStatus.CANCELLED
-                            mic.start()
-                            if (interrupted) return RecoveryStatus.CANCELLED
-                            sounds?.withCue { play(MediaActionSound.START_VIDEO_RECORDING) }
-                            playedCue = true
-                            try {
-                                return runCapture(frames, device, mic, timing)
-                            } finally {
-                                sounds?.withCue { play(MediaActionSound.STOP_VIDEO_RECORDING) }
-                            }
-                        }
-                    }
-                } finally {
-                    display.release()
-                }
+            frames = ImageReader.newInstance(64, 64, PixelFormat.RGBA_8888, 2)
+            display = projection.createVirtualDisplay("Audio troubleshooting", frames.width, frames.height,
+                resources.displayMetrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                frames.surface, null, null) ?: return RecoveryStatus.UNAVAILABLE
+            val timing = RecoveryCaptureWindow(SystemClock.elapsedRealtime())
+            // Prepare both recorders before starting either, so Android negotiates the pair together.
+            device = RecoveryAudioInput("Device audio") {
+                val playback = AudioPlaybackCaptureConfiguration.Builder(projection)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build()
+                AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(playback).build()
             }
+            mic = RecoveryAudioInput("Microphone") {
+                val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT)
+                check(minimum > 0) { "Invalid microphone buffer size: $minimum" }
+                AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(minimum * 2)
+                    .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION).build()
+            }
+            if (interrupted) return RecoveryStatus.CANCELLED
+            device.start()
+            if (interrupted) return RecoveryStatus.CANCELLED
+            mic.start()
+            if (interrupted) return RecoveryStatus.CANCELLED
+            sounds.start()
+            val result = runCapture(frames, device, mic, timing)
+            if (interrupted) return RecoveryStatus.CANCELLED
+            if (result.completed) sounds.stop()
+            return result
         } finally {
-            if (sounds != null) {
-                // MediaActionSound plays asynchronously and has no completion callback.
-                if (playedCue) main.postDelayed({ sounds.withCue { release() } }, 2_000)
-                else sounds.withCue { release() }
-            }
-            projection.unregisterCallback(callback)
-            projection.stop()
+            // Let Android remove the projection's playback mix while both audio handles still exist.
+            finishResource("release virtual display") { display?.release() }
+            finishResource("close screen surface") { frames?.close() }
+            finishResource("unregister projection callback") { projection.unregisterCallback(callback) }
+            finishResource("stop screen projection") { projection.stop() }
+            finishResource("stop device audio") { device?.stop() }
+            finishResource("stop microphone") { mic?.stop() }
+            finishResource("release device audio") { device?.close() }
+            finishResource("release microphone") { mic?.close() }
+            finishResource("release recording sounds") { sounds?.close() }
         }
     }
 
@@ -254,8 +286,8 @@ class AudioRecoveryService : Service() {
     }
 }
 
-private inline fun MediaActionSound.withCue(action: MediaActionSound.() -> Unit) {
-    try { action() } catch (failure: RuntimeException) { Log.w(TAG, "Recording cue unavailable", failure) }
+private inline fun finishResource(operation: String, action: () -> Unit) {
+    try { action() } catch (failure: RuntimeException) { Log.w(TAG, "Could not $operation", failure) }
 }
 
 /** An individual audio failure leaves the approved projection and the other recorder running. */
@@ -306,6 +338,8 @@ private class RecoveryAudioInput(private val name: String, create: () -> AudioRe
         if (!loggedFailure) Log.w(TAG, "$name $operation failed; continuing screen capture", failure)
         loggedFailure = true
     }
+
+    fun stop() { record?.stop() }
 
     override fun close() {
         record?.release()

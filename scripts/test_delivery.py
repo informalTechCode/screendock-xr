@@ -35,6 +35,7 @@ class SuiteManifestTest(unittest.TestCase):
             manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE"),
             manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"),
             manifest_element("uses-permission", name="android.permission.FOREGROUND_SERVICE_MICROPHONE"),
+            manifest_element("uses-permission", name="android.permission.POST_NOTIFICATIONS"),
             manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR"),
             manifest_element("uses-permission", name="org.khronos.openxr.permission.OPENXR_SYSTEM"),
             *(manifest_element("uses-permission", name=peer + ".PEER_ACCESS") for peer in peers),
@@ -67,6 +68,7 @@ class SuiteManifestTest(unittest.TestCase):
                                   "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
                                   "android.permission.RECORD_AUDIO", "android.permission.FOREGROUND_SERVICE",
                                   "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                                  "android.permission.POST_NOTIFICATIONS",
                                   "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM"}
                                  | {peer + ".PEER_ACCESS" for peer in peers})
 
@@ -77,7 +79,7 @@ class SuiteManifestTest(unittest.TestCase):
                 self.assertRejected()
 
     def test_additional_system_permission_rejected(self):
-        self.tree.children.append(manifest_element("uses-permission", name="android.permission.POST_NOTIFICATIONS"))
+        self.tree.children.append(manifest_element("uses-permission", name="android.permission.READ_MEDIA_AUDIO"))
         self.assertRejected()
 
     def test_wildcard_and_debug_peer_queries_rejected(self):

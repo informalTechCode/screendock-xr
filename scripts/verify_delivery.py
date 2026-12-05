@@ -25,6 +25,7 @@ VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NE
                       "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
                       "android.permission.RECORD_AUDIO", "android.permission.FOREGROUND_SERVICE",
                       "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                      "android.permission.POST_NOTIFICATIONS",
                       "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM")
 
 

@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Optional on Android XR, requested when the wearer enables head direction for recenter. -->
     <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <!-- XREAL Aura tracking opens two sockets on the glasses' local USB Ethernet network. -->
