@@ -7,6 +7,7 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.util.Log
 import java.io.Closeable
+import java.io.IOException
 
 object UacCapture {
     /** Run on the audio worker. A separate authorized open has a completion queue distinct from video. */
@@ -97,10 +98,13 @@ class UacSession internal constructor(
             val result = NativePcm.readAudio(handle, destination, time)
             when (result) {
                 MISSING_ENDPOINT, NO_VALID_PCM -> recoverRead(result, destination)
-                -110 -> gapDetail?.let { failRecovery(110, it, "timeout", -1) } ?: result
+                -110 -> {
+                    recordRecovery("timeout", 110, -1, "stopped")
+                    result
+                }
                 else -> result
             }
-        } catch (failure: UsbStreamException) {
+        } catch (failure: IOException) {
             close()
             throw failure
         }
@@ -112,7 +116,7 @@ class UacSession internal constructor(
         }
         if (bytes < 0) {
             close()
-            throw audioError(-bytes, reading = true)
+            throw pcmReadFailure(-bytes, gapDetail.takeIf { bytes == -110 })
         }
         if (bytes > 0) {
             lastReadNanos = time[0]
@@ -185,7 +189,8 @@ class UacSession internal constructor(
         if (result == MISSING_ENDPOINT) failRecovery(2, "The endpoint was still unavailable after recovery.", stage, active)
         if (result < 0) {
             val detail = if (missing) "${gapDetail.orEmpty()} USB submission initially reported error 2." else gapDetail.orEmpty()
-            failRecovery(-result, detail, stage, active)
+            recordRecovery(stage, -result, active, "stopped")
+            throw pcmReadFailure(-result, detail)
         }
         recordRecovery(stage, error, active, "pcm")
         return result
@@ -255,6 +260,15 @@ internal const val MISSING_ENDPOINT = -2003
 internal const val NO_VALID_PCM = -2004
 private val PASSIVE_RETRY_MS = longArrayOf(4, 12, 32)
 private val OWNERSHIP_ERRORS = setOf(-1, -13, -16, -19, -61, -108)
+
+/** Only a read that ran out of time waiting for PCM may reopen the selected input. */
+internal class PcmReadTimeout(message: String) : IOException(message)
+
+internal fun pcmReadFailure(error: Int, detail: String? = null): IOException {
+    val failure = audioError(error, reading = true)
+    val message = listOfNotNull(failure.message, detail).joinToString(" ")
+    return if (error == 110) PcmReadTimeout(message) else UsbStreamException(error, message)
+}
 
 /** A temporarily accepted submit without PCM belongs to the same recovery until actual data or the deadline. */
 internal inline fun confirmAudioPcm(deadline: Long, nowNanos: () -> Long, readAfterMs: (Long) -> Int): Int {

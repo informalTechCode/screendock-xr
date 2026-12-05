@@ -17,8 +17,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import io.github.informaltechcode.quietview.capture.AudioMode
 import io.github.informaltechcode.quietview.capture.PcmInput
+import io.github.informaltechcode.quietview.capture.PcmReadTimeout
 import io.github.informaltechcode.quietview.capture.UacCapture
 import io.github.informaltechcode.quietview.capture.UsbStreamException
 import io.github.informaltechcode.quietview.render.FrameAccess
@@ -41,6 +43,7 @@ class AudioPlayback(
     private data class Source(val slot: Int, val device: UsbDevice, val mode: AudioMode)
     private var source: Source? = null
     private val retry = CaptureAudioRetry(handler)
+    private val cardReopen = CardAudioReopen({ task, delay -> handler.postDelayed(task, delay) }, handler::removeCallbacks)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "ScreenDock XR selected audio") }
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -102,7 +105,7 @@ class AudioPlayback(
                     dead || source !== input || pausedForFocus -> retry.finish("Audio retry canceled.")
                     manager?.isMicrophoneMute != false || !allowed(input.device) -> mute("Muted · USB audio access unavailable")
                     callInterruptsMix() -> mute("Muted · call in progress")
-                    focusGranted -> startStream(input.slot, input.device, input.mode, glassesRetry = true)
+                    focusGranted -> startStream(glassesRetry = true)
                     else -> requestPlaybackFocus(input)
                 }
             },
@@ -165,7 +168,7 @@ class AudioPlayback(
     }
 
     private fun requestPlaybackFocus(input: Source) {
-        val (slot, device, mode) = input
+        val device = input.device
         if (!mixWithOtherApps) {
             status = "Waiting for audio focus"
             changed()
@@ -180,7 +183,7 @@ class AudioPlayback(
                         focusGranted = !mixWithOtherApps
                         pausedForFocus = false
                         if (allowed(device) && manager?.isMicrophoneMute == false) {
-                            startStream(slot, device, mode, glassesRetry = retry.pending)
+                            startStream(glassesRetry = retry.pending)
                         } else mute("Muted · USB audio access unavailable")
                     }
                 }
@@ -210,8 +213,11 @@ class AudioPlayback(
         }
     }
 
-    private fun startStream(slot: Int, device: UsbDevice, mode: AudioMode, glassesRetry: Boolean = false) {
-        val epoch = generation.get()
+    private fun startStream(glassesRetry: Boolean) {
+        val input = source ?: return
+        val (slot, device, mode) = input
+        val video = frames.source(slot)
+        val epoch = generation.incrementAndGet()
         status = "Opening Display ${slot + 1} audio"
         changed()
         worker.execute {
@@ -223,6 +229,27 @@ class AudioPlayback(
                     // Keep the default worker priority on systems that reserve audio priority.
                 }
                 play(epoch, slot, device, mode, glassesRetry)
+            } catch (failure: PcmReadTimeout) {
+                // play() has released both the USB interface and the Android output before this delay.
+                handler.post {
+                    if (generation.get() != epoch || source !== input) return@post
+                    val scheduled = cardReopen.schedule(
+                        stillSelected = { generation.get() == epoch && source === input && !dead && !pausedForFocus },
+                        reopen = {
+                            if (video == null || frames.source(slot) !== video) {
+                                mute("Muted · selected display unavailable")
+                            } else {
+                                Log.i("ScreenDockUsbAudio", "stage=reopen errno=110 outcome=opening")
+                                startStream(glassesRetry = retry.pending)
+                            }
+                        },
+                    )
+                    if (scheduled) {
+                        measured = Statistics()
+                        status = "Retrying Display ${slot + 1} card audio"
+                        changed()
+                    } else mute("Muted · ${failure.message}")
+                }
             } catch (failure: UsbStreamException) {
                 end(epoch, "Muted · ${failure.message}")
             } catch (_: Exception) {
@@ -258,6 +285,7 @@ class AudioPlayback(
     }
 
     private fun stopOutput() {
+        cardReopen.reset()
         testTone.stop()
         generation.incrementAndGet()
         measured = Statistics()
@@ -414,8 +442,7 @@ class AudioPlayback(
                 }
                 if (count == 0) {
                     if (now - lastSample >= 750_000_000L) {
-                        end(epoch, "Muted · ${source.stallReason()}")
-                        break
+                        throw PcmReadTimeout(source.stallReason())
                     }
                     continue
                 }

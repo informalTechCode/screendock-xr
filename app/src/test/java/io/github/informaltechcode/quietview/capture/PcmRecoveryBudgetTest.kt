@@ -7,6 +7,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PcmRecoveryBudgetTest {
+    @Test fun terminalReadTimeoutCarriesDiagnosticIntoReopenButOtherErrorsStayFinal() {
+        val detail = "The selected alternate remained active without delivering PCM."
+        val timeout = pcmReadFailure(110, detail)
+        assertTrue(timeout is PcmReadTimeout)
+        assertTrue(timeout.message.orEmpty().contains(detail))
+
+        for (errno in listOf(1, 2, 5, 13, 16, 19, 28, 34, 71, 108)) {
+            val failure = pcmReadFailure(errno)
+            assertTrue("Unexpected reopen for read error $errno", failure is UsbStreamException)
+            assertEquals(errno, (failure as UsbStreamException).error)
+        }
+    }
+
     @Test fun zeroAndMissingSubmissionsStayInOneConfirmationUntilActualPcm() {
         var now = 0L
         val reads = listOf(0, MISSING_ENDPOINT, NO_VALID_PCM, MISSING_ENDPOINT, 192).iterator()

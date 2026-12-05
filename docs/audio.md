@@ -2,7 +2,9 @@
 
 ## Choose what plays
 
-Display 1 is each viewer’s default audio source. Playback starts when that display’s selected USB card provides live video and supported audio. Automatic selection tries once per active source session and requires the USB grant. In **Controls → Audio source**, choose **Muted**, pick an eligible display, or choose **Display 1 (automatic)** to retry and restore the default behavior. Choosing a different display tab or moving a panel leaves the audio choice alone. Manual selection and mute apply to the current viewer session.
+Display 1 is each viewer’s default audio source. Playback starts when that display’s selected USB card provides live video and supported audio and the viewer has USB access. In **Controls → Audio source**, choose **Muted**, pick an eligible display, or choose **Display 1 (automatic)** to restore the default behavior. Choosing a different display tab or moving a panel leaves the audio choice alone. Manual selection and mute apply to the current viewer session.
+
+If the selected card times out while delivering audio, ScreenDock releases its audio stream and tries to reopen it after half a second. If it times out again, ScreenDock makes one more attempt after 1.5 seconds. Video keeps playing. Choosing **Muted** or another display cancels the pending retry. If the card still times out, the panel shows the error and you can reselect the display.
 
 If your Aura glasses go silent, choose **Controls → Audio source → Retry glasses audio**. Retry works even if playback failed, provided the selected display has live video from an audio-capable USB card and the viewer has USB access. ScreenDock releases any open card audio input and playback track, waits five seconds, then tries to reopen audio for that display. Video keeps playing.
 
@@ -35,6 +37,7 @@ Select the display in **Controls**, open **Application settings**, turn on **Dev
 | Reading | Meaning |
 | --- | --- |
 | **Opening Display N audio** | The viewer is opening the selected USB audio stream. |
+| **Retrying Display N card audio** | The selected card timed out. The viewer is waiting briefly before reopening its audio stream. |
 | **Android output: [device name]** | Android reported the output route used by the viewer. |
 | A moving meter | Samples arriving from the selected card contain a signal. If you hear silence, check the Android output route and media volume. |
 | Receiving silence | The selected stream is open, and its recent samples are quiet. Check the HDMI source’s audio output and mute state. |

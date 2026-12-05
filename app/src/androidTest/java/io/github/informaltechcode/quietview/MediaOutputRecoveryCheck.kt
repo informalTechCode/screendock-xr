@@ -7,12 +7,39 @@ import android.util.Log
 import io.github.informaltechcode.quietview.audio.AudioPlayback
 import io.github.informaltechcode.quietview.capture.AudioMode
 import io.github.informaltechcode.quietview.capture.PcmInput
+import io.github.informaltechcode.quietview.capture.PcmReadTimeout
 import io.github.informaltechcode.quietview.render.FrameAccess
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.sin
+
+/** A card that keeps returning zero bytes must take the same reopen path as ETIMEDOUT. */
+internal fun ViewerInstrumentation.checkStalledCardInput() {
+    val audio = mainCall { AudioPlayback(targetContext, FrameAccess { null }, { true }, {}) }
+    val detail = "The selected alternate remained active without delivering PCM."
+    val started = SystemClock.elapsedRealtime()
+    val input = object : PcmInput {
+        override val mode = AudioMode(48_000, 1, 16, 2, 1, 1, 0x81, 96, 1, false, 0, 0)
+        override fun checkAccess(force: Boolean) = Unit
+        override fun stallReason() = detail
+        override fun read(destination: ByteArray): Int {
+            check(SystemClock.elapsedRealtime() - started < 5_000) { "PCM watchdog did not fire" }
+            SystemClock.sleep(8)
+            return 0
+        }
+    }
+    try {
+        audio.streamPcm(0, 0, input, false) { true }
+        error("The stalled stream ended without requesting a reopen")
+    } catch (timeout: PcmReadTimeout) {
+        check(timeout.message.orEmpty().contains(detail))
+        check(SystemClock.elapsedRealtime() - started >= 750)
+    } finally {
+        mainCall { audio.close() }
+    }
+}
 
 /** Run the card playback loop with a synthetic 1 kHz input and real Android media tracks. */
 internal fun ViewerInstrumentation.checkMediaOutputRecovery(holdForScrcpy: Boolean = false) {

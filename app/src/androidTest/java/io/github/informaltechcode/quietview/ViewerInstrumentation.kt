@@ -141,6 +141,7 @@ class ViewerInstrumentation : Instrumentation() {
                 }
                 checks.add("mixedPlaybackKeepsExternalAudioFocus" to ::checkMixedAudioFocus)
                 checks.add("mediaOutputRecovery" to { checkMediaOutputRecovery() })
+                checks.add("stalledCardInputRequestsReopen" to ::checkStalledCardInput)
                 if (testPrefix == "scrcpyMediaRoute") {
                     checks.add("scrcpyMediaRoute" to { checkMediaOutputRecovery(holdForScrcpy = true) })
                 }
