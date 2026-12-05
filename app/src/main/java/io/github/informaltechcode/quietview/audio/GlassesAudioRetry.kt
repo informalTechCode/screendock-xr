@@ -50,8 +50,10 @@ internal class PlaybackRouteGate(private val track: AudioTrack, private val requ
     }
 }
 
-internal fun isAuraOutput(isSink: Boolean, type: Int, productName: String): Boolean {
-    if (!isSink || (type != AudioDeviceInfo.TYPE_USB_DEVICE && type != AudioDeviceInfo.TYPE_USB_HEADSET)) return false
+internal fun isAuraOutput(isSink: Boolean, type: Int, productName: String) = isSink && isAuraUsbPort(type, productName)
+
+internal fun isAuraUsbPort(type: Int, productName: String): Boolean {
+    if (type != AudioDeviceInfo.TYPE_USB_DEVICE && type != AudioDeviceInfo.TYPE_USB_HEADSET) return false
     return productName.trim().removePrefix("USB-Audio - ").equals("XREAL AURA", ignoreCase = true)
 }
 

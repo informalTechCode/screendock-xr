@@ -40,7 +40,7 @@ If the viewer detects a signal and you hear silence, check Android’s media vol
 
 ## Timing and tested behavior
 
-On the physical Aura puck, the system recorder in **Device audio and microphone** mode requested `VOICE_COMMUNICATION` for its microphone and `REMOTE_SUBMIX` for device playback. ScreenDock’s recording retry now requests those same two sources. It uses 48 kHz for both, while the system recorder requested 44.1 kHz in that test.
+On the physical Aura puck, the system recorder in **Device audio and microphone** mode requested `VOICE_COMMUNICATION` for its microphone and `REMOTE_SUBMIX` for device playback. ScreenDock uses both sources. With a Cam Link 4K connected, Android repeatedly switched USB inputs and invalidated the build 73 microphone recorder. The recovery action now starts device audio first, selects the glasses microphone and checks its route when samples arrive. On the tested puck the glasses microphone reports four channels at 16 kHz, even when Android labels it **Android XR Puck**. Device playback capture uses 48 kHz.
 
 On December 4, 2026, the wearer confirmed that all three pictures returned after a hub reconnect on the Aura puck with ScreenDock XR build 67. Android reported advancing 48 kHz playback in all three viewers at the same time. About 65 seconds after the last USB approval, Primary’s Cam Link 4K audio stopped. Just before the cutout, Android switched its recording input away from the Cam Link and back. The exact USB operation that failed remains unknown. The wearer had reported USB audio error 2 on build 66. If one card’s input audio stops, reselect its display under **Controls → Audio source** in the affected viewer. You can keep your existing Android settings.
 

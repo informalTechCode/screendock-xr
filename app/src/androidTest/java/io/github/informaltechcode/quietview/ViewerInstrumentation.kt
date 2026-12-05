@@ -106,7 +106,16 @@ class ViewerInstrumentation : Instrumentation() {
         val selectedCase = peerCase
         val retryCard = auraRetryCard
         val recenterCase = headRecenter
-        if (recenterCase != null) {
+        if (testPrefix == "auraRecoveryMicrophone") {
+            checks.add("auraRecoveryMicrophone" to {
+                val manager = targetContext.getSystemService(android.media.AudioManager::class.java)
+                val inputs = manager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+                val microphone = checkNotNull(io.github.informaltechcode.quietview.audio.recoveryMicrophone(inputs)) {
+                    "No unique Aura microphone"
+                }
+                sendStatus(0, Bundle().apply { putString("stream", "Aura microphone input port ${microphone.id}") })
+            })
+        } else if (recenterCase != null) {
             checks.add("emulatorHeadRecenter-$recenterCase" to { checkHeadRecenter(recenterCase) })
         } else if (retryCard != null) {
             checks.add("physicalAuraCardRetry" to { checkPhysicalAuraCardRetry(retryCard, auraRetryMode, auraRetrySeconds) })
