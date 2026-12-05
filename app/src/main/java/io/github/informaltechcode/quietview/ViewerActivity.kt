@@ -77,6 +77,8 @@ import io.github.informaltechcode.quietview.workspace.NativeWorkspace
 import io.github.informaltechcode.quietview.workspace.PanelGesture
 import io.github.informaltechcode.quietview.workspace.PanelPoint
 
+private const val SHOW_AUDIO_RECOVERY_ACTIONS = false
+
 class ViewerActivity : ComponentActivity() {
     private val updates = Handler(Looper.getMainLooper())
     private lateinit var layout: LayoutStore
@@ -837,6 +839,12 @@ class ViewerActivity : ComponentActivity() {
             }
             val device = index?.let { inputs.slots[it].device }
             if (device == null) name else "$name · ${inputs.name(device)}"
+        }
+        if (!SHOW_AUDIO_RECOVERY_ACTIONS) {
+            dialogs.picker("Audio source", choices, sources.indexOf(desiredAudioSlot)) { choice ->
+                pairing.changeAudio(sources[choice])
+            }
+            return
         }
         val glassesControls = dialogs.body()
         val result = dialogs.note(glassesControls, "Retry pauses this card’s audio for 5 seconds. Video keeps playing.").apply {

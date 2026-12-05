@@ -24,7 +24,7 @@ A card can be visible in the picker and granted to the app while its data interf
 
 ## Audio and output routing
 
-Under **Controls → Audio source**, **Try screen recording to restore audio** is available below **Retry glasses audio**. Grant microphone access and approve the screen capture. When ScreenDock reports that recording stopped, listen for the game in the glasses. [How the recording retry works](audio.md#choose-what-plays)
+If Android system audio goes silent on the Aura puck, you can try the recorder in Android Quick Settings. [Screen recording workaround](audio.md#choose-what-plays)
 
 1. Confirm the target display has live video. In **Controls → Audio source**, choose **Display 1 (automatic)** or the explicit entry for a supported live source. If the display is absent, its USB audio format or channel layout may be unsupported or ambiguous.
 2. Check that the HDMI source sends audio to the card. Try a known tone routed over HDMI. In **Check input**, read **Playback route**. A connected USB camera can become Android’s media output. If that happens, select your usual listening device in Android’s output controls if available, or disconnect the camera briefly to test. Check media volume on the new route.
@@ -32,7 +32,7 @@ Under **Controls → Audio source**, **Try screen recording to restore audio** i
 4. When scrcpy starts or stops forwarding audio, the viewer follows Android’s new output automatically. If playback was muted after losing audio focus or USB access, or after microphone privacy was enabled, restore access and reselect the display under **Audio source**. A healthy picture can continue while audio is muted or unavailable.
 5. If game sound stops whenever you start YouTube, check **Controls → Application settings → Mix with other apps** in the game viewer. It is on by default. If you prefer to keep it off, pause YouTube before reselecting the game audio.
 
-**If the card has reconnected and the game is silent in Aura**, check that the display selected under **Controls → Audio source** has live video and USB access. Choose **Retry glasses audio** even if its audio failed to start. After five seconds, check the panel and listen for the game in the glasses. If the panel reports **System media route (reported as Android XR Puck)** and sound comes from the puck, open Android’s media output controls, select **XREAL AURA** if offered, and retry.
+**If the card has reconnected and the game is silent in Aura**, check that the display selected under **Controls → Audio source** has live video and USB access. ScreenDock automatically retries a timed-out card. If it still reports an error, reselect the display. If sound comes from the puck, open Android’s media output controls and select **XREAL AURA** if offered.
 
 **If the glasses also go silent with ScreenDock closed**, play audio in another app with the glasses connected. Attach the empty USB hub, then add each camera or card separately. If sound moves when you add one device, check Android’s media output for that device and select **XREAL AURA** if offered. On our puck the DJI Pocket 3 advertised a USB headset output, while the card labeled **USB3 Video** appeared only as an audio input. The Aura glasses themselves use USB audio, so leave Android’s global **Disable USB audio routing** switch off for this test.
 

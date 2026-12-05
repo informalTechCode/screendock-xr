@@ -15,12 +15,15 @@ Open an external workspace, then choose **Controls → Display settings → Glas
 
 ## Supported models
 
+The standard Android phone and tablet build includes rotation-only (3DoF) tracking for **VITURE Pro 2 XR**, **RayNeo Air 4 Pro**, **RayNeo Air 3S Pro**, **Rokid Air**, **Rokid Max**, and **XREAL Aura**. Aura tracking in phone mode is experimental and requires a USB Ethernet connection to the glasses. The table lists the required USB identities and the status of physical testing.
+
 | Model and USB identity | ScreenDock XR external tracking | Glasses 2D/SBS mode | Physical status |
 | --- | --- | --- | --- |
 | VITURE Pro 2 XR `35ca:1301` | SDK-free fused 3DoF via exact HID interface and checked protocol V2 reports | Read-only 2D/SBS confirmation | ScreenDock XR hardware pending. Original protocol verified on Pro 2 XR and on a Pixel 9 with an Android-authorized fd. |
 | RayNeo Air 4 Pro `1bbb:af50`, board `0x3a` | SDK-free 3DoF via proprietary HID/interrupt reporting, gravity-stabilized gyro and model mount correction | Read-only 2D/SBS confirmation | ScreenDock XR hardware pending. Original Android scaffold uses the same board identity. |
 | RayNeo Air 3S Pro `1bbb:af50` with exact RayNeo Air 3S Pro product name | SDK-free 3DoF via proprietary HID/interrupt reporting and gravity-stabilized gyro | Read-only 2D/SBS confirmation | ScreenDock XR hardware pending. Firmware with ambiguous USB identity is display-only. |
-| Rokid Air and Max `04d2:162f` with exact Rokid Air or Rokid Max product name | SDK-free 3DoF via passive HID IMU reports. Uses paired accelerometer/gyro timestamps on split reports. | Read-only 2D and 3840 × 1080 full SBS confirmation. Max also recognizes 3840 × 1200 full SBS at 60 or 90 Hz. Half-SBS is uncalibrated. | ScreenDock XR hardware pending. Original Air/Max sources describe the matching interrupt transport. |
+| Rokid Air `04d2:162f` with exact Rokid Air product name | SDK-free 3DoF via passive HID IMU reports. Uses paired accelerometer/gyro timestamps on split reports. | Read-only 2D and 3840 × 1080 full SBS confirmation. Half-SBS is uncalibrated. | ScreenDock XR hardware pending. Original Air sources describe the matching interrupt transport. |
+| Rokid Max `04d2:162f` with exact Rokid Max product name | SDK-free 3DoF via passive HID IMU reports. Uses paired accelerometer/gyro timestamps on split reports. | Read-only 2D and 3840 × 1080 full SBS confirmation, plus 3840 × 1200 full SBS at 60 or 90 Hz. Half-SBS is uncalibrated. | ScreenDock XR hardware pending. Original Max sources describe the matching interrupt transport. |
 | VITURE One / One Lite, Pro / Pro XR, Luma / Luma Pro, Luma Cyber | Display-only | No app-controlled mode switching | Legacy and Luma-family Android adapters with verified protocol/model calibration are pending. |
 | VITURE Beast, Luma Ultra | Display-only | No app-controlled mode switching | Needs a verified open-source orientation path without vendor binaries or camera access. |
 | RayNeo GT / GT Max, other Air devices and TCL products | Display-only | No app-controlled mode switching | Exact per-model identity, optics, and verified native tracking bypass are pending. |

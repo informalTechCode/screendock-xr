@@ -145,7 +145,7 @@ class ViewerInstrumentation : Instrumentation() {
                 if (testPrefix == "scrcpyMediaRoute") {
                     checks.add("scrcpyMediaRoute" to { checkMediaOutputRecovery(holdForScrcpy = true) })
                 }
-                checks.add("glassesAudioRetryWithoutCapture" to ::glassesAudioRetryWithoutCapture)
+                checks.add("audioSourceHidesRecoveryActions" to ::audioSourceHidesRecoveryActions)
                 checks.add("glassesAudioRetryWaitsForReleasedCapture" to ::checkGlassesAudioRetryPause)
                 checks.add("glassesAudioRetryReplacesOutput" to ::checkGlassesAudioReplacement)
                 checks.add("inputPanelToneLifecycle" to ::inputPanelToneLifecycle)
@@ -186,7 +186,7 @@ class ViewerInstrumentation : Instrumentation() {
         })
     }
 
-    private fun glassesAudioRetryWithoutCapture() {
+    private fun audioSourceHidesRecoveryActions() {
         val activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             val audio = field(activity, "audio") as AudioPlayback
@@ -195,18 +195,12 @@ class ViewerInstrumentation : Instrumentation() {
             mainCall { check((field(field(activity, "chrome")!!, "audio") as Button).performClick()) }
             waitForIdleSync()
             mainCall {
-                val picker = actionWindow(activity, "Retry glasses audio")
-                val selected = views(picker).filterIsInstance<RadioButton>().single { it.isChecked }
-                val retry = checkNotNull(find(picker, "Retry glasses audio"))
-                val recording = checkNotNull(find(picker, "Try screen recording to restore audio"))
-                check(recording.isEnabled && recording.parent === retry.parent)
-                val footer = retry.parent as ViewGroup
-                check(footer.indexOfChild(recording) == footer.indexOfChild(retry) + 1)
-                check(audio.selected == null && retry.isEnabled && retry.performClick())
-                check(views(picker).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString() == "Select a display with live video and supported USB audio first."
-                })
-                check(selected.isChecked && audio.selected == null && !audio.testTone.playing)
+                val picker = actionWindow(activity, "Muted")
+                check(views(picker).filterIsInstance<TextView>().any { it.isShown && it.text == "Audio source" })
+                check(views(picker).filterIsInstance<RadioButton>().any { it.isShown && it.isChecked })
+                check(find(picker, "Retry glasses audio") == null)
+                check(find(picker, "Try screen recording to restore audio") == null)
+                check(audio.selected == null && !audio.testTone.playing)
                 check(checkNotNull(find(picker, "Cancel")).performClick())
             }
         } finally {

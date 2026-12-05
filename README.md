@@ -5,6 +5,8 @@ ScreenDock XR lets you view HDMI sources, such as a laptop or console, on an And
 <a id="support"></a>
 <a href="https://www.buymeacoffee.com/informaltech" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
+[Informal Tech on YouTube](https://www.youtube.com/@informal-tech)
+
 [![Android checks and builds](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml/badge.svg)](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml)
 
 ![ScreenDock XR tiled output with five synthetic inputs](docs/synthetic-five-inputs.png)
@@ -50,7 +52,7 @@ On a physical Aura puck, both an Elgato Cam Link 4K and an UltraSemi USB3 Video 
 ## Documentation
 
 - **Setup and help** · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Audio](docs/audio.md) · [USB connections](docs/usb-connections.md)
-- **Compatibility and test results** · [Capture cards and formats](docs/capture-compatibility.md) · [Release verification](docs/first-build-debrief.md) · [Hardware test matrix](docs/hardware-test-matrix.md)
+- **Compatibility and test results** · [Supported smart glasses on Android](docs/glasses-support.md#supported-models) · [Capture cards and formats](docs/capture-compatibility.md) · [Release verification](docs/first-build-debrief.md) · [Hardware test matrix](docs/hardware-test-matrix.md)
 - **How the app works** · [Architecture](docs/architecture.md) · [Frame timing](docs/frame-timing.md) · [Performance](docs/performance.md) · [Privacy](PRIVACY.md) · [Threat model](docs/threat-model.md)
 - **Build and contribute** · [Development](docs/development.md) · [Testing](docs/testing.md) · [CI and signing](docs/ci-signing.md) · [Contributing](CONTRIBUTING.md) · [Licensing](docs/licensing.md)
 

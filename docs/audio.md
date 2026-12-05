@@ -6,19 +6,11 @@ Display 1 is each viewer’s default audio source. Playback starts when that dis
 
 If the selected card times out while delivering audio, ScreenDock releases its audio stream and tries to reopen it after half a second. If it times out again, ScreenDock makes one more attempt after 1.5 seconds. Video keeps playing. Choosing **Muted** or another display cancels the pending retry. If the card still times out, the panel shows the error and you can reselect the display.
 
-If your Aura glasses go silent, choose **Controls → Audio source → Retry glasses audio**. Retry works even if playback failed, provided the selected display has live video from an audio-capable USB card and the viewer has USB access. ScreenDock releases any open card audio input and playback track, waits five seconds, then tries to reopen audio for that display. Video keeps playing.
-
-If the glasses are still silent, choose **Try screen recording to restore audio** directly below the retry button. Allow microphone access and approve Android’s screen capture prompt. On Android 13 and later, allow notifications if you want to hear the completion alert. You can change this later in the viewer’s notification settings.
-
-After a three-second countdown, ScreenDock requests device audio and the microphone. It records for **3 seconds from the first screen frame**. On Aura it plays the puck’s recorder start and stop sounds. Other devices use Android’s standard cues if those sounds are unavailable. ScreenDock stops screen capture, releases the audio inputs, then posts a result using your default notification sound. Listen for the original media to continue in the glasses after the alert ends. Notification volume and Do Not Disturb apply.
-
-If Android drops an audio input, the retry continues and reports which inputs were available. It times out if the first frame takes 30 seconds to arrive. Android controls which playback can be captured. ScreenDock’s own USB card playback stays protected. You can leave **Allow screen recording** off. Nothing is saved.
-
-If the app retry leaves the glasses silent, open **Home → Quick Settings → Screen record** on the puck. Choose **Device audio and microphone** and start recording. After a few seconds, open Quick Settings and tap **Screen record** again to stop. Android saves this recording as a video.
+The **Retry glasses audio** and **Try screen recording to restore audio** buttons are temporarily hidden. If Android system audio goes silent on the puck, open **Home → Quick Settings → Screen record**. Choose **Device audio and microphone** and start recording. After a few seconds, open Quick Settings and tap **Screen record** again to stop. Android saves this recording as a video.
 
 **Capture input** shows the card assigned to the selected audio display in this viewer. **Android output** shows where Android is sending that audio. A device can appear as a capture input in one viewer while Android also lists it as a media output.
 
-Card audio follows Android’s active media output, including when scrcpy starts or stops audio forwarding. ScreenDock keeps the selected card open and retries playback if the output becomes temporarily unavailable. **Retry glasses audio** briefly requests **XREAL AURA** when Android exposes a single USB output with that name. Some puck firmware reports the active media output as **Android XR Puck**. Listen in the glasses to confirm where the sound went.
+Card audio follows Android’s active media output, including when scrcpy starts or stops audio forwarding. ScreenDock keeps the selected card open and retries playback if the output becomes temporarily unavailable. Some puck firmware reports the active media output as **Android XR Puck**. Listen in the glasses to confirm where the sound went.
 
 To hear up to three cards together on Aura, open ScreenDock XR and the companions you want in Home Space. Assign a different audio-capable card to each and choose its display under **Controls → Audio source** in each window. Each viewer plays through the Android media output. Muting or changing the source in one viewer leaves the other viewers’ choices in place. Shared setups save each participating viewer’s audio choice. Older setups open with the audio and mute selections they already contained.
 
