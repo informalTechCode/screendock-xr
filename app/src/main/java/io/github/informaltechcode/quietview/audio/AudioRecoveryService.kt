@@ -267,7 +267,7 @@ private class RecoveryAudioInput(private val name: String, create: () -> AudioRe
         reportFailure("build", failure)
         null
     }
-    private var started = false
+    private var canRead = false
     private var nextRead = 0L
     var hasSamples = false
         private set
@@ -276,8 +276,13 @@ private class RecoveryAudioInput(private val name: String, create: () -> AudioRe
         val input = record ?: return
         try {
             input.startRecording()
-            check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "AudioRecord did not start" }
-            started = true
+            check(input.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord lost initialization" }
+            // A failed native start can return normally with the Java recorder still stopped.
+            // Reading that same handle gives Android a chance to restore its invalidated input.
+            canRead = true
+            if (input.recordingState == AudioRecord.RECORDSTATE_STOPPED) {
+                Log.i(TAG, "$name remained stopped after start; attempting nonblocking reads")
+            }
         } catch (failure: RuntimeException) {
             reportFailure("start", failure)
         }
@@ -285,7 +290,7 @@ private class RecoveryAudioInput(private val name: String, create: () -> AudioRe
 
     fun read(buffer: ShortArray) {
         val input = record ?: return
-        if (!started || SystemClock.elapsedRealtime() < nextRead) return
+        if (!canRead || SystemClock.elapsedRealtime() < nextRead) return
         try {
             val count = input.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
             check(count >= 0) { "AudioRecord.read returned $count" }
