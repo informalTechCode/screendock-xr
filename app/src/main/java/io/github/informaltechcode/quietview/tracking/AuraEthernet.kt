@@ -12,13 +12,15 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * XREAL glasses that stream motion over USB Ethernet. Aura reports X right, Y up and Z back. The One and
- * One Pro report the same fields a half turn about X from that, with Y down and Z forward.
+ * XREAL glasses that stream motion over USB Ethernet. Aura reports X right, Y up and Z back. The rest of
+ * the One family reports the same fields a half turn about X from that, with Y down and Z forward.
  */
 internal enum class XrealGlasses(val productId: Int, val label: String, val diagonalFov: Float, val sensorToHead: Quaternion) {
     AURA(0x043a, "XREAL Aura", 70f, Quaternion.IDENTITY),
     ONE(0x0438, "XREAL One", 50f, HALF_TURN_ABOUT_X),
-    ONE_PRO(0x0436, "XREAL One Pro", 57f, HALF_TURN_ABOUT_X);
+    ONE_PRO(0x0436, "XREAL One Pro", 57f, HALF_TURN_ABOUT_X),
+    ONE_S(0x043e, "XREAL 1S", 52f, HALF_TURN_ABOUT_X),
+    ONE_PRO_PLUS(0x0444, "XREAL One Pro+", 57f, HALF_TURN_ABOUT_X);
 
     companion object {
         fun of(vendorId: Int, productId: Int): XrealGlasses? =

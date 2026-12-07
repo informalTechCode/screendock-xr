@@ -12,10 +12,19 @@ import java.util.concurrent.TimeoutException
 
 private const val HID_REPORT_BYTES = 64
 
-internal data class SensorInterface(val usb: UsbInterface, val input: UsbEndpoint, val output: UsbEndpoint?)
+/** [control] is the separate interface holding [output] when commands and reports use different interfaces. */
+internal data class SensorInterface(
+    val usb: UsbInterface,
+    val input: UsbEndpoint,
+    val output: UsbEndpoint?,
+    val control: UsbInterface? = null,
+)
 
-internal enum class GlassesDriver(val rayNeo: Boolean = false, val rokid: Boolean = false) {
+internal enum class GlassesDriver(val rayNeo: Boolean = false, val rokid: Boolean = false, val vitureFov: Float = 0f) {
     VITURE_PRO_2,
+    VITURE_ONE(vitureFov = 43f),
+    VITURE_PRO(vitureFov = 46f),
+    VITURE_LUMA(vitureFov = 50f),
     RAYNEO_AIR(rayNeo = true),
     RAYNEO_GT(rayNeo = true),
     ROKID_AIR(rokid = true),
@@ -27,27 +36,38 @@ internal fun driverFor(device: UsbDevice): GlassesDriver? =
     glassesDriver(device.vendorId, device.productId) { device.productName }
 
 internal fun glassesDriver(vendorId: Int, productId: Int, productName: () -> String?): GlassesDriver? = when (vendorId) {
-    0x35CA -> GlassesDriver.VITURE_PRO_2.takeIf { productId == 0x1301 }
-    0x1BBB -> GlassesDriver.RAYNEO_AIR.takeIf { productId == 0xAF50 }
+    0x35CA -> when (productId) {
+        0x1301 -> GlassesDriver.VITURE_PRO_2
+        0x1011, 0x1013, 0x1015, 0x1017, 0x101B -> GlassesDriver.VITURE_ONE
+        0x1019, 0x101D -> GlassesDriver.VITURE_PRO
+        0x1121, 0x1131, 0x1141, 0x1151 -> GlassesDriver.VITURE_LUMA
+        // Luma Ultra and Beast stream motion only through the vendor SDK.
+        else -> null
+    }
+    0x1BBB, 0x22D9 -> GlassesDriver.RAYNEO_AIR.takeIf {
+        vendorId == 0x1BBB && productId == 0xAF50 || isRayNeoAirName(productName())
+    }
     // GT and GT Max share the Air product ID under their own vendor ID. 0xAF51 is their firmware updater.
     0x3941 -> GlassesDriver.RAYNEO_GT.takeIf { productId == 0xAF50 }
-    0x04D2 -> when (productId) {
-        0x162F -> when (productName()?.trim()?.lowercase()) {
-            "rokid air" -> GlassesDriver.ROKID_AIR
-            "rokid max" -> GlassesDriver.ROKID_MAX
-            else -> null
+    // Other products share this vendor ID, so a Rokid product name is required.
+    0x04D2 -> productName()?.trim()?.takeIf { it.startsWith("rokid", ignoreCase = true) }?.let { name ->
+        when {
+            productId == 0x2002 -> GlassesDriver.ROKID_MAX_2
+            productId != 0x162F -> null
+            name.contains("max", ignoreCase = true) -> GlassesDriver.ROKID_MAX
+            else -> GlassesDriver.ROKID_AIR
         }
-        0x2002 -> GlassesDriver.ROKID_MAX_2
-        else -> null
     }
     else -> null
 }
 
-/** Air-series names the standard Air motion profile applies to. The board ID identifies Air 4 Pro. */
-internal fun isRayNeoAirName(name: String?): Boolean =
-    name != null && Regex("""^(tcl\s+)?ray\s*neo\s+air\b""", RegexOption.IGNORE_CASE).containsMatchIn(name.trim())
+private val rayNeoAirName = Regex("""\b(ray\s*neo|tcl)\b.*\bair(?=\b|\d)""", RegexOption.IGNORE_CASE)
+
+/** RayNeo and TCL Air-series names, for Air glasses reporting another USB identity. */
+internal fun isRayNeoAirName(name: String?): Boolean = name != null && rayNeoAirName.containsMatchIn(name)
 
 internal fun selectSensor(device: UsbDevice, model: GlassesDriver): SensorInterface? {
+    if (model.vitureFov > 0f) return selectVitureMcu(device)
     val candidates = ArrayList<SensorInterface>()
     for (index in 0 until device.interfaceCount) {
         val iface = device.getInterface(index)
@@ -64,12 +84,14 @@ internal fun selectSensor(device: UsbDevice, model: GlassesDriver): SensorInterf
         }
         val inEndpoint = when (model) {
             GlassesDriver.VITURE_PRO_2 -> endpoints.singleOrNull { it.address == 0x81 }
+            GlassesDriver.VITURE_ONE, GlassesDriver.VITURE_PRO, GlassesDriver.VITURE_LUMA -> null
             GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT, GlassesDriver.ROKID_MAX_2 ->
                 endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_IN }
             GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX -> endpoints.singleOrNull { it.address == 0x82 }
         } ?: continue
         val outEndpoint = when (model) {
             GlassesDriver.VITURE_PRO_2 -> endpoints.singleOrNull { it.address == 0x01 } ?: continue
+            GlassesDriver.VITURE_ONE, GlassesDriver.VITURE_PRO, GlassesDriver.VITURE_LUMA -> continue
             GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT ->
                 endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_OUT } ?: continue
             GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX, GlassesDriver.ROKID_MAX_2 -> null
@@ -77,6 +99,22 @@ internal fun selectSensor(device: UsbDevice, model: GlassesDriver): SensorInterf
         candidates += SensorInterface(iface, inEndpoint, outEndpoint)
     }
     return candidates.singleOrNull()
+}
+
+/**
+ * VITURE One, Pro and Luma take commands on the last HID interface with an interrupt OUT endpoint and
+ * stream motion on the first other HID interface with an interrupt IN endpoint.
+ */
+private fun selectVitureMcu(device: UsbDevice): SensorInterface? {
+    fun UsbInterface.interrupt(direction: Int): UsbEndpoint? = (0 until endpointCount).map(::getEndpoint).firstOrNull {
+        it.type == UsbConstants.USB_ENDPOINT_XFER_INT && it.direction == direction && it.maxPacketSize in 1..HID_REPORT_BYTES
+    }
+    val hid = (0 until device.interfaceCount).map(device::getInterface)
+        .filter { it.interfaceClass == UsbConstants.USB_CLASS_HID && it.alternateSetting == 0 }
+        .sortedBy { it.id }
+    val control = hid.lastOrNull { it.interrupt(UsbConstants.USB_DIR_OUT) != null } ?: return null
+    val motion = hid.firstOrNull { it.id != control.id && it.interrupt(UsbConstants.USB_DIR_IN) != null } ?: return null
+    return SensorInterface(motion, motion.interrupt(UsbConstants.USB_DIR_IN)!!, control.interrupt(UsbConstants.USB_DIR_OUT), control)
 }
 
 internal object TrackingUsbNative {
@@ -95,6 +133,7 @@ internal class GlassesUsb(
     private val input = UsbRequest()
     private val output = UsbRequest()
     private var claimed = false
+    private var controlClaimed = false
     private var readPending = false
     private var writePending = false
     private var writeOk = false
@@ -105,12 +144,13 @@ internal class GlassesUsb(
     var receivedNanos: Long = 0L
         private set
 
+    private fun claim(iface: UsbInterface): Boolean = connection.claimInterface(iface, false) ||
+        iface.interfaceClass == UsbConstants.USB_CLASS_HID && TrackingUsbNative.claimKernelHid(connection.fileDescriptor, iface.id)
+
     fun initialize(): Boolean {
-        claimed = connection.claimInterface(sensor.usb, false)
-        if (!claimed && sensor.usb.interfaceClass == UsbConstants.USB_CLASS_HID) {
-            claimed = TrackingUsbNative.claimKernelHid(connection.fileDescriptor, sensor.usb.id)
-        }
-        return claimed && input.initialize(connection, sensor.input) &&
+        claimed = claim(sensor.usb)
+        sensor.control?.let { controlClaimed = claimed && claim(it) }
+        return claimed && (sensor.control == null || controlClaimed) && input.initialize(connection, sensor.input) &&
             (sensor.output?.let { output.initialize(connection, it) } ?: true)
     }
 
@@ -197,6 +237,7 @@ internal class GlassesUsb(
             if (!waitForRequest(remainingMillis(deadline).coerceAtLeast(1))) break
         }
         try {
+            if (controlClaimed) sensor.control?.let(connection::releaseInterface)
             if (claimed) connection.releaseInterface(sensor.usb)
         } finally {
             connection.close()

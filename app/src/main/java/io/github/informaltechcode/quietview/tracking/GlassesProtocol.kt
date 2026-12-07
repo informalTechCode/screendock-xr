@@ -72,6 +72,86 @@ internal object VitureV2 {
     }
 }
 
+/**
+ * VITURE One, Pro and Luma framing. A frame starts `FF`, a type byte and a CRC-16 (polynomial 0x1021, seed 0)
+ * covering every byte from the little-endian length at offset 4 to the end of the payload. The length counts
+ * the 12 header bytes before the payload. The message ID sits at offset 14 and the payload starts at offset 18.
+ */
+internal object VitureMcu {
+    const val ENABLE_IMU = 0x0015
+    const val IMU_RATE = 0x0018
+    const val IMU_RATE_240_HZ = 3
+    const val COMMAND_GAP_MILLIS = 60L
+    private const val COMMAND = 0xFE
+    private const val MOTION = 0xFC
+    private const val LENGTH_OFFSET = 4
+    private const val PAYLOAD_OFFSET = 18
+    private const val COUNTED_HEADER = 12
+
+    private val crcTable = IntArray(256) { index ->
+        var crc = index shl 8
+        repeat(8) { crc = if (crc and 0x8000 != 0) crc shl 1 xor 0x1021 else crc shl 1 }
+        crc and 0xFFFF
+    }
+
+    internal fun crc16(bytes: ByteArray, from: Int, until: Int): Int {
+        var crc = 0
+        for (i in from until until) crc = crc shl 8 and 0xFFFF xor crcTable[crc ushr 8 xor (bytes[i].toInt() and 255)]
+        return crc
+    }
+
+    fun command(messageId: Int, vararg payload: Int): ByteArray {
+        require(PAYLOAD_OFFSET + payload.size <= REPORT_BYTES)
+        val frame = ByteArray(REPORT_BYTES)
+        fun putU16(offset: Int, value: Int) {
+            frame[offset] = value.toByte()
+            frame[offset + 1] = (value shr 8).toByte()
+        }
+        frame[0] = 0xFF.toByte()
+        frame[1] = COMMAND.toByte()
+        putU16(LENGTH_OFFSET, payload.size + COUNTED_HEADER)
+        putU16(14, messageId)
+        payload.forEachIndexed { i, value -> frame[PAYLOAD_OFFSET + i] = value.toByte() }
+        putU16(2, crc16(frame, LENGTH_OFFSET, PAYLOAD_OFFSET + payload.size))
+        return frame
+    }
+
+    /** Head orientation from a checked motion frame, or null for any other or damaged frame. */
+    fun orientation(bytes: ByteArray, length: Int): Quaternion? {
+        if (length !in PAYLOAD_OFFSET..minOf(REPORT_BYTES, bytes.size)) return null
+        val r = Report(bytes)
+        if (r.u8(0) != 0xFF || r.u8(1) != MOTION) return null
+        val counted = r.u16(LENGTH_OFFSET)
+        val end = LENGTH_OFFSET + 2 + counted
+        if (counted < COUNTED_HEADER || end > length || crc16(bytes, LENGTH_OFFSET, end) != r.u16(2)) return null
+        val size = counted - COUNTED_HEADER
+        fun f32(offset: Int): Float = Float.fromBits(
+            (0 until 4).fold(0) { bits, i -> bits shl 8 or (bytes[PAYLOAD_OFFSET + offset + i].toInt() and 255) },
+        )
+        if (size >= 36) {
+            // Big-endian W, X, Y, Z in X forward, Y left, Z up. Head axes are X right, Y up, Z back.
+            val w = f32(20)
+            val forward = f32(24)
+            val left = f32(28)
+            val up = f32(32)
+            val norm = sqrt(w * w + forward * forward + left * left + up * up)
+            if (norm > .9f && norm < 1.1f) return Quaternion(-left, up, -forward, w).normalized()
+        }
+        if (size < 12) return null
+        val roll = f32(0)
+        val pitch = f32(4)
+        val yaw = f32(8)
+        if (!roll.isFinite() || !pitch.isFinite() || !yaw.isFinite()) return null
+        return eulerOrientation(roll, pitch, yaw)
+    }
+
+    /** Degrees: yaw about up, then roll about forward, then pitch about left. */
+    internal fun eulerOrientation(roll: Float, pitch: Float, yaw: Float): Quaternion {
+        fun turn(axis: Vector3, degrees: Float) = Quaternion.axisAngle(axis, Math.toRadians(degrees.toDouble()).toFloat())
+        return turn(Vector3(0f, 1f, 0f), yaw) * turn(Vector3(0f, 0f, -1f), roll) * turn(Vector3(-1f, 0f, 0f), pitch)
+    }
+}
+
 internal data class ImuSample(val tick: Long, val acceleration: Vector3, val rotationRate: Vector3)
 
 internal object RayNeoAir {
@@ -79,6 +159,28 @@ internal object RayNeoAir {
     const val OPEN_IMU = 1
     const val CLOSE_IMU = 2
     const val AIR_4_PRO_BOARD = 0x3A
+    const val GT_BOARD = 0x40
+
+    /** GT Max sensor axes as head axes: head (X, Y, Z) is sensor (-Y, Z, -X). */
+    private val GT_MAX_AXES = Quaternion(-.5f, .5f, .5f, .5f)
+
+    /**
+     * Sensor-to-head mount. Air 4 Pro tilts -20° about X and other Air models are unrotated. A GT (board 0x40)
+     * tilts -25° about X. Other GT boards (GT Max) permute their axes, then tilt 35° about X.
+     */
+    fun mount(gt: Boolean, board: Int?): Quaternion {
+        fun tilt(degrees: Double) = Quaternion.axisAngle(Vector3(1f, 0f, 0f), Math.toRadians(degrees).toFloat())
+        return when {
+            gt && board == GT_BOARD -> tilt(-25.0)
+            gt -> tilt(35.0) * GT_MAX_AXES
+            board == AIR_4_PRO_BOARD -> tilt(-20.0)
+            else -> Quaternion.IDENTITY
+        }
+    }
+
+    /** GT acknowledgments and motion packets carry the board ID in byte 2. */
+    fun gtBoard(bytes: ByteArray, length: Int): Int? =
+        (packet(bytes, length, 0x65, 56, gt = true) ?: packet(bytes, length, 0xC8, 9, gt = true))?.u8(2)
 
     data class DeviceInfo(val board: Int, val mode: GlassesDisplayMode)
 

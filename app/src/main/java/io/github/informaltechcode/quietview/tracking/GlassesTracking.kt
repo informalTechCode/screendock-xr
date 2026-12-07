@@ -251,6 +251,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 waitForPose()
                 when (driver) {
                     GlassesDriver.VITURE_PRO_2 -> runViture(transport)
+                    GlassesDriver.VITURE_ONE, GlassesDriver.VITURE_PRO, GlassesDriver.VITURE_LUMA ->
+                        runVitureMcu(transport, driver)
                     GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT -> runRayNeo(transport, driver)
                     GlassesDriver.ROKID_MAX_2 -> runRokidMax2(transport)
                     GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX -> runRokid(transport, driver)
@@ -393,22 +395,30 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             }
         }
 
+        /** The glasses fuse their own orientation and stream it once the IMU is switched on. */
+        private fun runVitureMcu(usb: GlassesUsb, driver: GlassesDriver) {
+            mode(GlassesDisplayMode.UNKNOWN, verticalFov(driver.vitureFov))
+            try {
+                if (!usb.send(VitureMcu.command(VitureMcu.ENABLE_IMU, 1))) throw IOException()
+                Thread.sleep(VitureMcu.COMMAND_GAP_MILLIS)
+                if (!usb.send(VitureMcu.command(VitureMcu.IMU_RATE, VitureMcu.IMU_RATE_240_HZ))) throw IOException()
+                while (active()) {
+                    val count = read(usb)
+                    VitureMcu.orientation(usb.report, count)?.let { pose(it, usb.receivedNanos) }
+                }
+            } finally {
+                usb.send(VitureMcu.command(VitureMcu.ENABLE_IMU, 0))
+            }
+        }
+
         private fun runRayNeo(usb: GlassesUsb, driver: GlassesDriver) {
             val gt = driver == GlassesDriver.RAYNEO_GT
             if (!usb.send(RayNeoAir.command(RayNeoAir.GET_INFO))) throw IOException()
             // GT firmware answers device info in its own layout, so its USB identity alone selects the GT profile.
             val info = readRayNeoInfo(usb)
             if (info == null && !gt) throw IOException()
-            val isAir4 = !gt && info?.board == RayNeoAir.AIR_4_PRO_BOARD
-            if (!gt && !isAir4 && !isRayNeoAirName(device.productName)) throw IOException()
-            val mount = when {
-                isAir4 -> -20.0
-                // The GT sensor board lies flat: X right, Y forward, Z up.
-                gt -> -90.0
-                else -> 0.0
-            }
-            val correction = Quaternion.axisAngle(Vector3(1f, 0f, 0f), Math.toRadians(mount).toFloat())
-            val filter = InertialOrientation(correction)
+            // A GT reports its board in every packet, so its mount is chosen from the first one.
+            var filter = if (gt) null else InertialOrientation(RayNeoAir.mount(gt = false, board = info?.board))
             val clock = DeviceTicks(wrapsAt32Bits = true)
             val fov = verticalFov(46f)
             mode(if (gt) GlassesDisplayMode.UNKNOWN else info?.mode ?: GlassesDisplayMode.UNKNOWN, fov)
@@ -420,12 +430,15 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 while (active()) {
                     val count = read(usb)
                     if (RayNeoAir.acknowledges(usb.report, count, RayNeoAir.OPEN_IMU, gt)) accepted = true
+                    if (filter == null) {
+                        RayNeoAir.gtBoard(usb.report, count)?.let { filter = InertialOrientation(RayNeoAir.mount(gt = true, board = it)) }
+                    }
                     if (!gt) RayNeoAir.deviceInfo(usb.report, count)?.let { mode(it.mode, fov) }
                     val sample = if (accepted) RayNeoAir.sample(usb.report, count, gt) else null
                     if (sample != null) {
                         val at = usb.receivedNanos
                         val delta = clock.advance(sample.tick, at)
-                        if (delta != null) filter.update(sample, delta * 0.0001f)?.let { pose(it, at) }
+                        if (delta != null) filter?.update(sample, delta * 0.0001f)?.let { pose(it, at) }
                     }
                     val now = System.nanoTime()
                     if (!accepted && now >= firstAckDeadline) throw IOException()
