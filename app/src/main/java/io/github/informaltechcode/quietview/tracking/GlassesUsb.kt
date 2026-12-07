@@ -14,20 +14,38 @@ private const val HID_REPORT_BYTES = 64
 
 internal data class SensorInterface(val usb: UsbInterface, val input: UsbEndpoint, val output: UsbEndpoint?)
 
-internal enum class GlassesDriver { VITURE_PRO_2, RAYNEO_AIR, ROKID_AIR, ROKID_MAX }
+internal enum class GlassesDriver(val rayNeo: Boolean = false, val rokid: Boolean = false) {
+    VITURE_PRO_2,
+    RAYNEO_AIR(rayNeo = true),
+    RAYNEO_GT(rayNeo = true),
+    ROKID_AIR(rokid = true),
+    ROKID_MAX(rokid = true),
+    ROKID_MAX_2(rokid = true),
+}
 
-internal fun driverFor(device: UsbDevice): GlassesDriver? = when (device.vendorId) {
-    0x35CA -> GlassesDriver.VITURE_PRO_2.takeIf { device.productId == 0x1301 }
-    0x1BBB -> GlassesDriver.RAYNEO_AIR.takeIf { device.productId == 0xAF50 }
-    0x04D2 -> if (device.productId == 0x162F) {
-        when (device.productName?.trim()?.lowercase()) {
+internal fun driverFor(device: UsbDevice): GlassesDriver? =
+    glassesDriver(device.vendorId, device.productId) { device.productName }
+
+internal fun glassesDriver(vendorId: Int, productId: Int, productName: () -> String?): GlassesDriver? = when (vendorId) {
+    0x35CA -> GlassesDriver.VITURE_PRO_2.takeIf { productId == 0x1301 }
+    0x1BBB -> GlassesDriver.RAYNEO_AIR.takeIf { productId == 0xAF50 }
+    // GT and GT Max share the Air product ID under their own vendor ID. 0xAF51 is their firmware updater.
+    0x3941 -> GlassesDriver.RAYNEO_GT.takeIf { productId == 0xAF50 }
+    0x04D2 -> when (productId) {
+        0x162F -> when (productName()?.trim()?.lowercase()) {
             "rokid air" -> GlassesDriver.ROKID_AIR
             "rokid max" -> GlassesDriver.ROKID_MAX
             else -> null
         }
-    } else null
+        0x2002 -> GlassesDriver.ROKID_MAX_2
+        else -> null
+    }
     else -> null
 }
+
+/** Air-series names the standard Air motion profile applies to. The board ID identifies Air 4 Pro. */
+internal fun isRayNeoAirName(name: String?): Boolean =
+    name != null && Regex("""^(tcl\s+)?ray\s*neo\s+air\b""", RegexOption.IGNORE_CASE).containsMatchIn(name.trim())
 
 internal fun selectSensor(device: UsbDevice, model: GlassesDriver): SensorInterface? {
     val candidates = ArrayList<SensorInterface>()
@@ -35,22 +53,26 @@ internal fun selectSensor(device: UsbDevice, model: GlassesDriver): SensorInterf
         val iface = device.getInterface(index)
         val proprietaryHid = iface.interfaceClass == UsbConstants.USB_CLASS_HID &&
             iface.interfaceSubclass == 0 && iface.interfaceProtocol == 0
-        val rayNeoVendorInterface = model == GlassesDriver.RAYNEO_AIR &&
-            iface.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC
+        val rayNeoVendorInterface = model.rayNeo && iface.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC
         if (iface.alternateSetting != 0 || !proprietaryHid && !rayNeoVendorInterface) continue
         if (model == GlassesDriver.VITURE_PRO_2 && iface.id != 0) continue
+        // Max 2 streams its combined motion report from the same interface number as Max.
+        if (model == GlassesDriver.ROKID_MAX_2 && iface.id != 2) continue
         val endpoints = (0 until iface.endpointCount).map(iface::getEndpoint).filter {
-            it.maxPacketSize == HID_REPORT_BYTES && it.type == UsbConstants.USB_ENDPOINT_XFER_INT
+            it.type == UsbConstants.USB_ENDPOINT_XFER_INT && (it.maxPacketSize == HID_REPORT_BYTES ||
+                model == GlassesDriver.ROKID_MAX_2 && it.maxPacketSize in ROKID_COMBINED_BYTES..HID_REPORT_BYTES)
         }
         val inEndpoint = when (model) {
             GlassesDriver.VITURE_PRO_2 -> endpoints.singleOrNull { it.address == 0x81 }
-            GlassesDriver.RAYNEO_AIR -> endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_IN }
+            GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT, GlassesDriver.ROKID_MAX_2 ->
+                endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_IN }
             GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX -> endpoints.singleOrNull { it.address == 0x82 }
         } ?: continue
         val outEndpoint = when (model) {
             GlassesDriver.VITURE_PRO_2 -> endpoints.singleOrNull { it.address == 0x01 } ?: continue
-            GlassesDriver.RAYNEO_AIR -> endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_OUT } ?: continue
-            GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX -> null
+            GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT ->
+                endpoints.singleOrNull { it.direction == UsbConstants.USB_DIR_OUT } ?: continue
+            GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX, GlassesDriver.ROKID_MAX_2 -> null
         }
         candidates += SensorInterface(iface, inEndpoint, outEndpoint)
     }

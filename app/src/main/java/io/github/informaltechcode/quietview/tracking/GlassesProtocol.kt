@@ -9,6 +9,9 @@ import kotlin.math.tan
 
 private const val REPORT_BYTES = 64
 
+/** Shortest Rokid combined report: type, timestamp, both vectors and the key field. */
+internal const val ROKID_COMBINED_BYTES = 47
+
 internal fun verticalFov(diagonal: Float, width: Int = 1920, height: Int = 1080): Float {
     val aspect = width.toDouble() / height
     return Math.toDegrees(2 * atan(tan(Math.toRadians(diagonal.toDouble()) / 2) / sqrt(1 + aspect * aspect))).toFloat()
@@ -84,14 +87,15 @@ internal object RayNeoAir {
         this[1] = command.toByte()
     }
 
-    private fun packet(bytes: ByteArray, length: Int, kind: Int, minimum: Int): Report? {
-        if (length !in minimum..minOf(REPORT_BYTES, bytes.size)) return null
+    /** Air byte 2 is the packet length. GT byte 2 carries its board ID, so GT packets must be complete. */
+    private fun packet(bytes: ByteArray, length: Int, kind: Int, minimum: Int, gt: Boolean = false): Report? {
+        if (length !in minimum..minOf(REPORT_BYTES, bytes.size) || gt && length != REPORT_BYTES) return null
         val report = Report(bytes)
-        return report.takeIf { it.u8(0) == 0x99 && it.u8(1) == kind && it.u8(2) in minimum..length }
+        return report.takeIf { it.u8(0) == 0x99 && it.u8(1) == kind && (gt || it.u8(2) in minimum..length) }
     }
 
-    fun acknowledges(bytes: ByteArray, length: Int, command: Int): Boolean =
-        packet(bytes, length, 0xC8, 9)?.u8(8) == command
+    fun acknowledges(bytes: ByteArray, length: Int, command: Int, gt: Boolean = false): Boolean =
+        packet(bytes, length, 0xC8, 9, gt)?.u8(8) == command
 
     fun deviceInfo(bytes: ByteArray, length: Int): DeviceInfo? {
         val r = packet(bytes, length, 0xC8, 44)?.takeIf { it.u8(8) == GET_INFO } ?: return null
@@ -103,8 +107,8 @@ internal object RayNeoAir {
         return DeviceInfo(r.u8(21), mode)
     }
 
-    fun sample(bytes: ByteArray, length: Int): ImuSample? {
-        val r = packet(bytes, length, 0x65, 56) ?: return null
+    fun sample(bytes: ByteArray, length: Int, gt: Boolean = false): ImuSample? {
+        val r = packet(bytes, length, 0x65, 56, gt) ?: return null
         return ImuSample(r.u32(40), r.vector(4), r.vector(16) * (PI.toFloat() / 180f))
     }
 }
@@ -125,18 +129,22 @@ internal enum class RokidDisplayMode(val layout: GlassesDisplayMode, val stereoH
     }
 }
 
-internal class RokidReports {
+/** [shortCombined] accepts Max 2 combined reports that end after the documented fields. */
+internal class RokidReports(private val shortCombined: Boolean = false) {
     data class Part(val tick: Long, val value: Vector3)
 
     private var acceleration: Part? = null
     private var gyro: Part? = null
 
     fun sample(bytes: ByteArray, length: Int): ImuSample? {
-        if (length != REPORT_BYTES || bytes.size < length) return null
+        if (bytes.size < REPORT_BYTES || length > REPORT_BYTES) return null
+        val combinedMinimum = if (shortCombined) ROKID_COMBINED_BYTES else REPORT_BYTES
         val r = Report(bytes)
         return when (r.u8(0)) {
-            17 -> ImuSample(r.i64(1), r.vector(9), r.vector(21)).takeIf { it.tick >= 0 }
+            17 -> if (length < combinedMinimum) null
+                else ImuSample(r.i64(1), r.vector(9), r.vector(21)).takeIf { it.tick >= 0 }
             4 -> {
+                if (length != REPORT_BYTES) return null
                 val sample = Part(r.i64(9), r.vector(21)).takeIf { it.tick >= 0 } ?: return null
                 when (r.u8(1)) {
                     1 -> acceleration = sample

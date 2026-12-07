@@ -3,7 +3,9 @@ package io.github.informaltechcode.quietview.render
 
 import io.github.informaltechcode.quietview.geometry.Plane
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** Coordinates across one eye, measured from its upper-left corner. */
@@ -77,8 +79,31 @@ internal class PointerHits(
         return closest ?: tiles.firstOrNull { it.contains(point) }?.let { Hit(it.slot, 0f) }
     }
 
-    fun positionAtDepth(point: PointerPosition, depth: Float): Pair<Float, Float>? =
-        intersectPlane(point, 0f, 0f, depth, 0f, 1f)
+    /**
+     * Where the pointer ray meets an upright cylinder of [distance] around the viewer: degrees clockwise
+     * from straight ahead, and height. With head tracking this follows the view all the way around.
+     */
+    fun aroundViewer(point: PointerPosition, distance: Float): Pair<Float, Float>? {
+        val m = inverseViewProjection ?: return null
+        val near = unproject(m, point, -1f) ?: return null
+        val far = unproject(m, point, 1f) ?: return null
+        val dx = far[0] - near[0]
+        val dy = far[1] - near[1]
+        val dz = far[2] - near[2]
+        val horizontal = hypot(dx, dz)
+        // Looking straight up or down gives no direction around the viewer.
+        if (!horizontal.isFinite() || horizontal < .0001f || abs(dy) > horizontal * 20f) return null
+        return Math.toDegrees(atan2(dx, -dz).toDouble()).toFloat() to dy * distance / horizontal
+    }
+
+    private fun unproject(m: FloatArray, point: PointerPosition, z: Float): FloatArray? {
+        val x = point.clipX
+        val y = point.clipY
+        val w = m[3] * x + m[7] * y + m[11] * z + m[15]
+        if (abs(w) < .0000001f) return null
+        return floatArrayOf((m[0] * x + m[4] * y + m[8] * z + m[12]) / w,
+            (m[1] * x + m[5] * y + m[9] * z + m[13]) / w, (m[2] * x + m[6] * y + m[10] * z + m[14]) / w)
+    }
 
     /** Local meters from the plane center, including positions beyond the panel border. */
     fun positionOnPlane(point: PointerPosition, plane: Plane): Pair<Float, Float>? {

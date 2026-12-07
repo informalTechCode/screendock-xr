@@ -80,7 +80,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     }
 
     fun supportedDevices(): List<UsbDevice> = manager?.deviceList?.values.orEmpty().filter { device ->
-        isAura(device) || driverFor(device)?.let { selectSensor(device, it) != null } == true
+        xrealGlasses(device) != null || driverFor(device)?.let { selectSensor(device, it) != null } == true
     }.sortedBy(UsbDevice::getDeviceName)
 
     internal fun rokidBrightness() = knownRokidBrightness
@@ -103,7 +103,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         val id = replaceSession()
         val usb = manager
         val attached = usb?.deviceList?.get(device.deviceName)
-        if (usb == null || attached?.deviceId != device.deviceId || !isAura(attached) && driverFor(attached) == null) {
+        if (usb == null || attached?.deviceId != device.deviceId || xrealGlasses(attached) == null && driverFor(attached) == null) {
             status(TrackingStatus.BUSY_OR_UNAVAILABLE)
             return
         }
@@ -202,7 +202,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             } catch (_: SecurityException) {
                 session.publish(TrackingStatus.PERMISSION_DENIED)
             } catch (_: AuraNetworkUnavailable) {
-                session.publish(TrackingStatus.AURA_LINK_UNAVAILABLE)
+                session.publish(TrackingStatus.XREAL_LINK_UNAVAILABLE)
             } catch (_: IOException) {
                 session.publish(TrackingStatus.BUSY_OR_UNAVAILABLE)
             } catch (_: IllegalStateException) {
@@ -236,8 +236,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         }
 
         fun run() {
-            if (isAura(device)) {
-                runAura()
+            xrealGlasses(device)?.let {
+                runXreal(it)
                 return
             }
             val usb = manager ?: throw IOException()
@@ -251,7 +251,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 waitForPose()
                 when (driver) {
                     GlassesDriver.VITURE_PRO_2 -> runViture(transport)
-                    GlassesDriver.RAYNEO_AIR -> runRayNeo(transport)
+                    GlassesDriver.RAYNEO_AIR, GlassesDriver.RAYNEO_GT -> runRayNeo(transport, driver)
+                    GlassesDriver.ROKID_MAX_2 -> runRokidMax2(transport)
                     GlassesDriver.ROKID_AIR, GlassesDriver.ROKID_MAX -> runRokid(transport, driver)
                 }
             }
@@ -270,7 +271,10 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             val present = attached[device.deviceName]
             if (present?.deviceId != device.deviceId) throw IOException()
             if (!usb.hasPermission(present)) throw SecurityException()
-            if (isAura(device) && attached.values.count(::isAura) != 1) throw AuraNetworkUnavailable()
+            // All XREAL USB-Ethernet glasses answer at the same link-local address.
+            if (xrealGlasses(device) != null && attached.values.count { xrealGlasses(it) != null } != 1) {
+                throw AuraNetworkUnavailable()
+            }
         }
 
         private fun read(transport: GlassesUsb): Int {
@@ -292,9 +296,10 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             if (samples.accept(orientation, at)) publish(TrackingStatus.TRACKING)
         }
 
-        private fun runAura() {
+        private fun runXreal(model: XrealGlasses) {
             val connection = AuraEthernet(app)
-            val input = AuraInputControl(attached = {
+            // Input-mode switching is verified on Aura only. The One family tracks with a monoscopic picture.
+            val input = if (model != XrealGlasses.AURA) null else AuraInputControl(attached = {
                 val usb = manager
                 val present = usb?.deviceList?.values?.singleOrNull(::isAura)
                 active() && usb != null && present != null && present.deviceName == device.deviceName &&
@@ -308,11 +313,11 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 checkConnection(System.nanoTime())
                 connection.open()
                 if (!active()) return
-                val filter = InertialOrientation(Quaternion.IDENTITY)
+                val filter = InertialOrientation(model.sensorToHead)
                 val clock = DeviceTicks(wrapsAt32Bits = false)
-                val fov = verticalFov(70f)
+                val fov = verticalFov(model.diagonalFov)
                 mode(GlassesDisplayMode.UNKNOWN, fov)
-                main.post {
+                if (input != null) main.post {
                     if (active()) {
                         auraInput = input
                         onStatus(currentStatus)
@@ -331,8 +336,9 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                             filter.update(sample, delta * 1e-9f)?.let { pose(it, now) }
                         }
                     }
-                    if (now - lastReport > 3_000_000_000L) throw IOException("No fresh Aura motion reports")
+                    if (now - lastReport > 3_000_000_000L) throw IOException("No fresh XREAL motion reports")
                     checkPose(now)
+                    if (input == null) continue
                     input.nextCommand(now)?.let { command ->
                         if (command.writesInput) checkConnection(now, force = true)
                         if (!active()) return
@@ -341,8 +347,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                     if (input.awaitingReply(now)) connection.readReply(input)
                 }
             } finally {
-                input.close()
-                main.post {
+                input?.close()
+                if (input != null) main.post {
                     if (auraInput === input) {
                         auraInput = null
                         onStatus(currentStatus)
@@ -387,17 +393,25 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             }
         }
 
-        private fun runRayNeo(usb: GlassesUsb) {
+        private fun runRayNeo(usb: GlassesUsb, driver: GlassesDriver) {
+            val gt = driver == GlassesDriver.RAYNEO_GT
             if (!usb.send(RayNeoAir.command(RayNeoAir.GET_INFO))) throw IOException()
-            val info = readRayNeoInfo(usb) ?: throw IOException()
-            val name = device.productName?.trim()?.lowercase()
-            val isAir4 = info.board == RayNeoAir.AIR_4_PRO_BOARD
-            if (!isAir4 && name !in setOf("rayneo air 3s pro", "tcl rayneo air 3s pro")) throw IOException()
-            val correction = Quaternion.axisAngle(Vector3(1f, 0f, 0f), Math.toRadians(if (isAir4) -20.0 else 0.0).toFloat())
+            // GT firmware answers device info in its own layout, so its USB identity alone selects the GT profile.
+            val info = readRayNeoInfo(usb)
+            if (info == null && !gt) throw IOException()
+            val isAir4 = !gt && info?.board == RayNeoAir.AIR_4_PRO_BOARD
+            if (!gt && !isAir4 && !isRayNeoAirName(device.productName)) throw IOException()
+            val mount = when {
+                isAir4 -> -20.0
+                // The GT sensor board lies flat: X right, Y forward, Z up.
+                gt -> -90.0
+                else -> 0.0
+            }
+            val correction = Quaternion.axisAngle(Vector3(1f, 0f, 0f), Math.toRadians(mount).toFloat())
             val filter = InertialOrientation(correction)
             val clock = DeviceTicks(wrapsAt32Bits = true)
             val fov = verticalFov(46f)
-            mode(info.mode, fov)
+            mode(if (gt) GlassesDisplayMode.UNKNOWN else info?.mode ?: GlassesDisplayMode.UNKNOWN, fov)
             val firstAckDeadline = System.nanoTime() + 1_500_000_000L
             var accepted = false
             try {
@@ -405,9 +419,9 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 var nextModeQuery = System.nanoTime() + MODE_QUERY_INTERVAL
                 while (active()) {
                     val count = read(usb)
-                    if (RayNeoAir.acknowledges(usb.report, count, RayNeoAir.OPEN_IMU)) accepted = true
-                    RayNeoAir.deviceInfo(usb.report, count)?.let { mode(it.mode, fov) }
-                    val sample = if (accepted) RayNeoAir.sample(usb.report, count) else null
+                    if (RayNeoAir.acknowledges(usb.report, count, RayNeoAir.OPEN_IMU, gt)) accepted = true
+                    if (!gt) RayNeoAir.deviceInfo(usb.report, count)?.let { mode(it.mode, fov) }
+                    val sample = if (accepted) RayNeoAir.sample(usb.report, count, gt) else null
                     if (sample != null) {
                         val at = usb.receivedNanos
                         val delta = clock.advance(sample.tick, at)
@@ -415,7 +429,13 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                     }
                     val now = System.nanoTime()
                     if (!accepted && now >= firstAckDeadline) throw IOException()
-                    if (now >= nextModeQuery) {
+                    if (gt) {
+                        // Keep the confirmation fresh. The GT's layout stays unknown, so the picture stays 2D.
+                        if (now >= nextModeQuery) {
+                            mode(GlassesDisplayMode.UNKNOWN, fov)
+                            nextModeQuery = now + MODE_QUERY_INTERVAL
+                        }
+                    } else if (now >= nextModeQuery) {
                         if (!usb.send(RayNeoAir.command(RayNeoAir.GET_INFO))) throw IOException()
                         nextModeQuery = now + MODE_QUERY_INTERVAL
                     }
@@ -432,6 +452,29 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 RayNeoAir.deviceInfo(usb.report, count)?.let { return it }
             }
             return null
+        }
+
+        /** Max 2 motion follows the head axes directly. Its display and brightness controls are not verified. */
+        private fun runRokidMax2(usb: GlassesUsb) {
+            val reports = RokidReports(shortCombined = true)
+            val filter = InertialOrientation(Quaternion.IDENTITY)
+            val clock = DeviceTicks(wrapsAt32Bits = false)
+            val fov = verticalFov(50f)
+            var nextModeQuery = 0L
+            while (active()) {
+                val count = read(usb)
+                val sample = reports.sample(usb.report, count)
+                if (sample != null) {
+                    val at = usb.receivedNanos
+                    val delta = clock.advance(sample.tick, at)
+                    if (delta != null) filter.update(sample, delta * 1e-9f)?.let { pose(it, at) }
+                }
+                val now = System.nanoTime()
+                if (now >= nextModeQuery) {
+                    mode(GlassesDisplayMode.UNKNOWN, fov)
+                    nextModeQuery = now + MODE_QUERY_INTERVAL
+                }
+            }
         }
 
         private fun runRokid(usb: GlassesUsb, driver: GlassesDriver) {

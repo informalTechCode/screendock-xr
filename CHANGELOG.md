@@ -9,6 +9,8 @@
 - Added offline Help in Settings with Full Space gestures. Each viewer now opens with a simpler Controls menu. Enable Developer tools in Settings for the input monitor, capture statistics and tuning.
 - The external workspace opens with floating panels you can move and resize using the phone trackpad. Each panel has a move grip and a resize handle. **Move screen** on the phone also lets you position the selected feed and adjust its depth. Head tracking is optional.
 - Added experimental XREAL Aura head tracking on phones over the glasses’ local USB‑Ethernet connection.
+- Phone workspaces place screens anywhere around you. Moving a screen circles it around you at the same distance and turns it to keep facing you. With head tracking you can bring a screen to your side or behind you. Recenter and **Arrange in a row** curve the screens around your view.
+- Added rotation-only head tracking on phones for XREAL One and One Pro, Rokid Max 2, RayNeo GT and GT Max, and other RayNeo Air models.
 - Added glasses display settings on phones. Users can dim all feeds, request a refresh rate advertised by Android, choose 2D or side-by-side on a connected Aura, and adjust hardware brightness on a connected Rokid Air or Max.
 - ScreenDock XR and Companion can each play a selected capture card while both viewers are visible. Paired setups remember both audio choices.
 - In Full Space, display settings open where you press on the picture. Quick Settings scales to that video window with larger text and touch targets.

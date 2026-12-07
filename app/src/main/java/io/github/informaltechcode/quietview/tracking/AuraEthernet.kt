@@ -11,7 +11,26 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 
-internal fun isAura(device: UsbDevice) = device.vendorId == 0x3318 && device.productId == 0x043a
+/**
+ * XREAL glasses that stream motion over USB Ethernet. Aura reports X right, Y up and Z back. The One and
+ * One Pro report the same fields a half turn about X from that, with Y down and Z forward.
+ */
+internal enum class XrealGlasses(val productId: Int, val label: String, val diagonalFov: Float, val sensorToHead: Quaternion) {
+    AURA(0x043a, "XREAL Aura", 70f, Quaternion.IDENTITY),
+    ONE(0x0438, "XREAL One", 50f, HALF_TURN_ABOUT_X),
+    ONE_PRO(0x0436, "XREAL One Pro", 57f, HALF_TURN_ABOUT_X);
+
+    companion object {
+        fun of(vendorId: Int, productId: Int): XrealGlasses? =
+            if (vendorId == 0x3318) entries.firstOrNull { it.productId == productId } else null
+    }
+}
+
+private val HALF_TURN_ABOUT_X = Quaternion(1f, 0f, 0f, 0f)
+
+internal fun xrealGlasses(device: UsbDevice) = XrealGlasses.of(device.vendorId, device.productId)
+
+internal fun isAura(device: UsbDevice) = xrealGlasses(device) == XrealGlasses.AURA
 
 internal class AuraNetworkUnavailable : IOException()
 
