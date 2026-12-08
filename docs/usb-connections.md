@@ -1,6 +1,6 @@
 # USB connections
 
-For XREAL Aura tracking from a phone, a dock must pass the glasses’ USB data as well as their video output. Android presents the glasses’ tracking connection as USB Ethernet. The app opens it only after you choose **Track XREAL Aura**. If video works and tracking reports a missing link, try a direct USB‑C cable first to check the dock. [Glasses setup](glasses-support.md#connect-xreal-aura-to-your-phone) · [Privacy](../PRIVACY.md#xreal-aura-on-a-phone)
+For XREAL Aura, One, One Pro, 1S or One Pro+ tracking from a phone, a dock must pass the glasses’ USB data as well as their video output. Android presents the glasses’ tracking connection as USB Ethernet. The app opens it only after you choose **Track** for those glasses. If video works and tracking reports a missing link, try a direct USB‑C cable first to check the dock. [Glasses setup](glasses-support.md#connect-xreal-glasses-to-your-phone) · [Privacy](../PRIVACY.md#xreal-aura-on-a-phone)
 
 ## Reconnecting a hub with several viewers open
 

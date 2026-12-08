@@ -2,14 +2,28 @@
 package io.github.informaltechcode.quietview.geometry
 
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sin
 
 const val INPUT_LIMIT = 5
 const val MIN_PANEL_SIZE = .18f
 const val MAX_PANEL_SIZE = 3f
 const val CENTERED_ROW_DEPTH = 2.2f
+/** Closest and farthest horizontal distance of a panel center from the viewer. */
+const val MIN_PANEL_DISTANCE = .55f
+const val MAX_PANEL_DISTANCE = 12f
+const val MAX_FACING_ANGLE = 80f
 private const val ROW_GAP = .12f
-private const val MAX_PANEL_X = (INPUT_LIMIT - 1) * (MAX_PANEL_SIZE + ROW_GAP) / 2f
+private const val ARRANGED_ROW_RADIUS = 2.3f
+
+/** An angle in degrees in the range [-180, 180). */
+fun wrapDegrees(degrees: Float): Float {
+    val turned = (degrees + 180f) % 360f
+    return (if (turned < 0f) turned + 360f else turned) - 180f
+}
 
 data class Size(val width: Float, val height: Float)
 
@@ -98,15 +112,58 @@ data class Plane(
         return copy(size = Size(size.width * scale, size.height * scale))
     }
 
-    fun bounded() = copy(
-        x = x.coerceIn(-MAX_PANEL_X, MAX_PANEL_X),
-        y = y.coerceIn(-3f, 3f),
-        depth = depth.coerceIn(.55f, 10f),
-        yaw = yaw.coerceIn(-80f, 80f),
-        size = Size(size.width.coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE), size.height.coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE)),
-        brightness = brightness.coerceIn(10, 100),
-        label = label.filterNot(Char::isISOControl).trim().take(60),
-    )
+    /** Horizontal distance from the viewer to the panel center, in meters. */
+    val distance: Float get() = hypot(x, depth)
+
+    /** Direction of the panel center in degrees clockwise from straight ahead, seen from above. */
+    val azimuth: Float get() = Math.toDegrees(atan2(x, depth).toDouble()).toFloat()
+
+    /**
+     * Circles the viewer by [degrees] to the right. Distance, height and the panel's angle to the
+     * viewer stay the same, so a panel that faces the viewer keeps facing it at the side or behind.
+     */
+    fun orbit(degrees: Float): Plane {
+        if (degrees == 0f) return this
+        val angle = Math.toRadians(azimuth.toDouble() + degrees)
+        val radius = distance.toDouble()
+        return copy(x = (radius * sin(angle)).toFloat(), depth = (radius * cos(angle)).toFloat(),
+            yaw = wrapDegrees(yaw - degrees)).bounded()
+    }
+
+    /** Moves the panel toward or away from the viewer along its current direction. */
+    fun atDistance(target: Float): Plane {
+        val current = distance
+        val next = target.coerceIn(MIN_PANEL_DISTANCE, MAX_PANEL_DISTANCE)
+        if (current < .0001f) return copy(x = 0f, depth = next)
+        return copy(x = x * next / current, depth = depth * next / current)
+    }
+
+    /** Turns the panel by [degrees], keeping it within [MAX_FACING_ANGLE] of facing the viewer. */
+    fun turned(degrees: Float): Plane {
+        val facing = wrapDegrees(yaw + azimuth + degrees).coerceIn(-MAX_FACING_ANGLE, MAX_FACING_ANGLE)
+        return copy(yaw = wrapDegrees(facing - azimuth))
+    }
+
+    fun bounded(): Plane {
+        // Panels can surround the viewer. Only the distance is limited, along the current direction.
+        val current = distance
+        val finite = current.isFinite()
+        val radius = if (finite) current.coerceIn(MIN_PANEL_DISTANCE, MAX_PANEL_DISTANCE) else CENTERED_ROW_DEPTH
+        val (nextX, nextDepth) = when {
+            !finite || current < .0001f -> 0f to radius
+            radius == current -> x to depth
+            else -> x * radius / current to depth * radius / current
+        }
+        return copy(
+            x = nextX,
+            y = y.coerceIn(-3f, 3f),
+            depth = nextDepth,
+            yaw = if (yaw.isFinite()) wrapDegrees(yaw) else 0f,
+            size = Size(size.width.coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE), size.height.coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE)),
+            brightness = brightness.coerceIn(10, 100),
+            label = label.filterNot(Char::isISOControl).trim().take(60),
+        )
+    }
 }
 
 enum class Arrangement { ROW, STACK }
@@ -126,14 +183,34 @@ fun centeredRow(planes: List<Plane>): List<Plane> {
     }
 }
 
-fun arrange(planes: List<Plane>, arrangement: Arrangement): List<Plane> {
-    val visible = planes.count { it.slot >= 0 }
-    return planes.mapIndexed { index, original ->
-        val offset = index - (visible - 1) / 2f
-        when (arrangement) {
-            Arrangement.ROW -> original.copy(x = offset * 1.42f, y = 0f, depth = 2.3f + abs(offset) * .18f, yaw = -offset * 13f)
-            Arrangement.STACK -> original.copy(x = offset * .22f, y = -offset * .55f, depth = 2.3f + index * .15f, yaw = 0f)
-        }.bounded()
+/**
+ * Wraps the displays around the viewer at [radius], each turned to face the viewer. The middle display,
+ * or the gap between the middle displays, is straight ahead.
+ */
+fun curvedRow(planes: List<Plane>, radius: Float = CENTERED_ROW_DEPTH): List<Plane> = arc(planes.sortedBy { it.slot }, radius)
+
+private fun arc(row: List<Plane>, radius: Float): List<Plane> {
+    if (row.isEmpty()) return row
+    fun halfAngle(width: Float) = Math.toDegrees(atan2(width / 2.0, radius.toDouble()))
+    val gap = 2.0 * halfAngle(ROW_GAP)
+    val middle = row.size / 2
+    var leftEdge = if (row.size % 2 == 0) gap / 2.0 else -halfAngle(row[middle].size.width)
+    leftEdge -= (0 until middle).sumOf { 2.0 * halfAngle(row[it].size.width) + gap }
+    return row.map { plane ->
+        val half = halfAngle(plane.size.width)
+        val center = leftEdge + half
+        leftEdge += 2.0 * half + gap
+        val angle = Math.toRadians(center)
+        plane.copy(x = (radius * sin(angle)).toFloat(), y = 0f, depth = (radius * cos(angle)).toFloat(),
+            yaw = (0.0 - center).toFloat()).bounded()
+    }
+}
+
+fun arrange(planes: List<Plane>, arrangement: Arrangement): List<Plane> = when (arrangement) {
+    Arrangement.ROW -> arc(planes, ARRANGED_ROW_RADIUS)
+    Arrangement.STACK -> planes.mapIndexed { index, original ->
+        val offset = index - (planes.count { it.slot >= 0 } - 1) / 2f
+        original.copy(x = offset * .22f, y = -offset * .55f, depth = 2.3f + index * .15f, yaw = 0f).bounded()
     }
 }
 

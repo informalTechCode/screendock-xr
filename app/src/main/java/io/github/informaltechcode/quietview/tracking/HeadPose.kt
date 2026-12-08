@@ -59,7 +59,7 @@ data class HeadPose(val orientation: Quaternion, val timestampNanos: Long)
 
 enum class TrackingStatus {
     IDLE, PERMISSION_REQUIRED, CONNECTING, WAITING_FOR_POSE, TRACKING, TRACKING_LOST,
-    PERMISSION_DENIED, BUSY_OR_UNAVAILABLE, AURA_LINK_UNAVAILABLE,
+    PERMISSION_DENIED, BUSY_OR_UNAVAILABLE, XREAL_LINK_UNAVAILABLE,
 }
 
 enum class GlassesDisplayMode {

@@ -5,7 +5,9 @@ import io.github.informaltechcode.quietview.geometry.Plane
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 class PanelHandleTest {
@@ -74,9 +76,25 @@ class PanelHandleTest {
         val local = checkNotNull(hits.positionOnPlane(point, plane))
         assertEquals(localX, local.first, .0001f)
         assertEquals(localY, local.second, .0001f)
-        val atDepth = checkNotNull(hits.positionAtDepth(point, plane.depth))
-        assertEquals(plane.depth * x, atDepth.first, .0001f)
-        assertEquals(plane.depth * y, atDepth.second, .0001f)
+        val around = checkNotNull(hits.aroundViewer(point, plane.depth))
+        assertEquals(Math.toDegrees(atan2(x.toDouble(), 1.0)).toFloat(), around.first, .001f)
+        assertEquals(plane.depth * y / hypot(x, 1f), around.second, .0001f)
         assertNull(hits.positionOnPlane(pointer(0f, 0f), plane.copy(yaw = 90f)))
+    }
+
+    @Test fun moveRayFollowsTheHeadAroundTheViewer() {
+        // A camera turned 90 degrees to the right sees the center of view at the viewer's right side.
+        val turned = FloatArray(16).apply {
+            // The perspective ray above, with view forward (-Z) carried to world +X.
+            this[2] = 1f
+            this[5] = 1f
+            this[11] = -.4f
+            this[12] = 1f
+            this[15] = .5f
+        }
+        val around = checkNotNull(PointerHits(inverseViewProjection = turned).aroundViewer(pointer(0f, 0f), 2f))
+        assertEquals(90f, around.first, .001f)
+        assertEquals(0f, around.second, .0001f)
+        assertNull(PointerHits().aroundViewer(pointer(0f, 0f), 2f))
     }
 }

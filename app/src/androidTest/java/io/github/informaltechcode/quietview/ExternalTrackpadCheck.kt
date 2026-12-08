@@ -21,7 +21,7 @@ import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
-import io.github.informaltechcode.quietview.geometry.centeredRow
+import io.github.informaltechcode.quietview.geometry.curvedRow
 import io.github.informaltechcode.quietview.render.PanelHandle
 import io.github.informaltechcode.quietview.render.PointerHits
 import io.github.informaltechcode.quietview.render.PointerPosition
@@ -159,7 +159,9 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         stroke(dx = -.09f, dy = -.10f)
         await { layout[1].x < right.x - .02f && layout[1].y > right.y + .02f }
         val moved = mainCall { layout[1] }
-        check(moved.copy(x = right.x, y = right.y) == right && layout[0] == left)
+        check(moved.copy(x = right.x, y = right.y, depth = right.depth, yaw = right.yaw) == right && layout[0] == left)
+        // Moving left circles the viewer and turns the screen to keep facing it.
+        check(abs(moved.distance - right.distance) < .001f && moved.yaw > right.yaw)
         await { pointer.hits.target(1)?.let { it.x < before.x - .04f && it.y < before.y - .04f } == true }
         val droppedAt = pointer.position
         stroke(-.12f)
@@ -183,11 +185,11 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         stroke(.08f)
         await { layout[1].x > resized.x + .02f }
         tap("Closer")
-        await { layout[1].depth < resized.depth }
+        await { layout[1].distance < resized.distance }
         tap("Farther")
         tap("Done moving")
         val placed = mainCall { layout[1] }
-        check(abs(placed.depth - resized.depth) < .001f && LayoutStore(targetContext)[1] == placed)
+        check(abs(placed.distance - resized.distance) < .001f && LayoutStore(targetContext)[1] == placed)
 
         tap("Controls")
         tap("Glasses controls")
@@ -206,7 +208,7 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         tap("Glasses controls")
         tap("Recenter")
         await {
-            layout.visible == centeredRow(listOf(left, placed)) &&
+            layout.visible == curvedRow(listOf(left, placed)) &&
                 pointer.hits.target(0) != null && pointer.hits.target(1) != null
         }
         check(pointer.position == PointerPosition(.5f, .5f))

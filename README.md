@@ -43,7 +43,7 @@ To place up to five feeds as separate panels in one viewer, choose **Controls �
 | Android phone or tablet | One selected input or a grid of live feeds in an Android app window. |
 | XREAL Aura in Home Space | One system-managed app window per visible viewer. A single feed sets the preferred aspect ratio so the window can fit the picture. Install the two companions for a total of three independent app windows. |
 | XREAL Aura in Full Space | Up to five movable and resizable live panels in one app’s native Android XR workspace. |
-| Phone or tablet with external glasses | Movable panels in the glasses and a trackpad on the phone. Use **Move screen** on the phone to place the selected feed. Supported glasses can add rotation-only head tracking, including experimental XREAL Aura support over USB Ethernet. |
+| Phone or tablet with external glasses | Movable panels in the glasses and a trackpad on the phone. Use **Move screen** on the phone to place the selected feed. Screens can be placed anywhere around you and turn to face you. Supported glasses can add rotation-only head tracking, including experimental XREAL Aura, One, One Pro, 1S and One Pro+ support over USB Ethernet. |
 
 With a phone workspace open, choose **Controls → Display settings → Glasses display settings** to dim all feeds, see the active output, or request a refresh rate. Hardware controls depend on the connected model. [Adjust your glasses display](docs/user-guide.md#adjust-the-glasses-display-from-your-phone) · [Glasses support matrix](docs/glasses-support.md) · [Window behavior](docs/window-behavior.md)
 
@@ -56,6 +56,6 @@ On a physical Aura puck, both an Elgato Cam Link 4K and an UltraSemi USB3 Video 
 - **How the app works** · [Architecture](docs/architecture.md) · [Frame timing](docs/frame-timing.md) · [Performance](docs/performance.md) · [Privacy](PRIVACY.md) · [Threat model](docs/threat-model.md)
 - **Build and contribute** · [Development](docs/development.md) · [Testing](docs/testing.md) · [CI and signing](docs/ci-signing.md) · [Contributing](CONTRIBUTING.md) · [Licensing](docs/licensing.md)
 
-ScreenDock XR processes video and audio on your device. It protects the picture from screenshots and screen sharing by default. To film a demo, turn on **Application settings → Developer tools → Allow screen recording** in the viewer and use Android’s recorder. Optional XREAL Aura tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Recording a feed](docs/user-guide.md#record-a-feed) · [Privacy details](PRIVACY.md)
+ScreenDock XR processes video and audio on your device. It protects the picture from screenshots and screen sharing by default. To film a demo, turn on **Application settings → Developer tools → Allow screen recording** in the viewer and use Android’s recorder. Optional XREAL tracking on a phone uses Android’s `INTERNET` permission to talk directly to the glasses over USB Ethernet. It sends no captured video or audio. [Recording a feed](docs/user-guide.md#record-a-feed) · [Privacy details](PRIVACY.md)
 
 Original code uses the MIT license. The release compliance archive includes the bundled dependencies’ notices. [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

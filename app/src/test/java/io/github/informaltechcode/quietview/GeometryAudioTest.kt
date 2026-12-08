@@ -7,13 +7,20 @@ import io.github.informaltechcode.quietview.geometry.Aspect
 import io.github.informaltechcode.quietview.geometry.PictureFraming
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.arrange
+import io.github.informaltechcode.quietview.geometry.MAX_FACING_ANGLE
+import io.github.informaltechcode.quietview.geometry.MAX_PANEL_DISTANCE
+import io.github.informaltechcode.quietview.geometry.MIN_PANEL_DISTANCE
+import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.centeredRow
+import io.github.informaltechcode.quietview.geometry.curvedRow
+import io.github.informaltechcode.quietview.geometry.wrapDegrees
 import io.github.informaltechcode.quietview.geometry.initialPlane
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.atan2
 
 class GeometryAudioTest {
     @Test fun aspectFitKeepsCompletePictureAndCenter() {
@@ -111,6 +118,102 @@ class GeometryAudioTest {
         assertEquals(row.first().x, unequal.first().x, 0f)
         assertEquals(.12f, (unequal[4].x - .09f) - (unequal[3].x + 1.5f), .00001f)
         assertEquals(unequal, unequal.map { it.bounded() })
+    }
+
+    @Test fun curvedRowWrapsDisplaysAroundTheViewerAndFacesThem() {
+        val left = initialPlane(0).copy(size = Size(.35f, 1f), label = "Phone")
+        val middle = initialPlane(2).copy(size = Size(2f, 1f), brightness = 40)
+        val right = initialPlane(4).copy(size = Size(3f, 1f))
+        val row = curvedRow(listOf(right, left, middle))
+        assertEquals(listOf(0, 2, 4), row.map { it.slot })
+        assertEquals(0f, row[1].x, .00001f)
+        assertEquals(0f, row[1].azimuth, .0001f)
+        row.forEach {
+            assertEquals(2.2f, it.distance, .0001f)
+            assertEquals(0f, it.y, 0f)
+            // Each display faces the viewer.
+            assertEquals(-it.azimuth, it.yaw, .001f)
+        }
+        fun halfAngle(width: Float) = Math.toDegrees(atan2(width / 2.0, 2.2)).toFloat()
+        val gap = 2f * halfAngle(.12f)
+        assertEquals(gap, (row[1].azimuth - halfAngle(2f)) - (row[0].azimuth + halfAngle(.35f)), .001f)
+        assertEquals(gap, (row[2].azimuth - halfAngle(3f)) - (row[1].azimuth + halfAngle(2f)), .001f)
+        listOf(left, middle, right).zip(row).forEach { (original, result) ->
+            assertEquals(original.copy(x = result.x, y = 0f, depth = result.depth, yaw = result.yaw), result)
+        }
+        assertEquals(listOf(left.copy(x = 0f, y = 0f, depth = 2.2f, yaw = 0f)), curvedRow(listOf(left)))
+        assertTrue(curvedRow(emptyList()).isEmpty())
+    }
+
+    @Test fun fiveMaximumWidthDisplaysWrapToTheSidesWithoutOverlap() {
+        val row = curvedRow(List(5) { initialPlane(it).copy(size = Size(3f, 3f)) })
+        assertEquals(row, row.map { it.bounded() })
+        // The outer displays are beside and behind the viewer, still facing it.
+        assertTrue(row.first().azimuth < -130f && row.last().azimuth > 130f)
+        assertTrue(row.first().depth < 0f && row.last().depth < 0f)
+        assertTrue(row.last().azimuth - row.first().azimuth < 360f)
+        assertEquals(5, arrange(row, Arrangement.ROW).map { it.yaw }.toSet().size)
+    }
+
+    @Test fun turningStopsBeforeAScreenFacesAway() {
+        // A screen to the viewer's right faces them at yaw -45°.
+        val side = Plane(0, x = 2f, depth = 2f, yaw = -45f)
+        assertEquals(-40f, side.turned(5f).yaw, .001f)
+        var plane = side
+        repeat(36) { plane = plane.turned(5f) }
+        assertEquals(MAX_FACING_ANGLE, wrapDegrees(plane.yaw + plane.azimuth), .001f)
+        repeat(72) { plane = plane.turned(-5f) }
+        assertEquals(-MAX_FACING_ANGLE, wrapDegrees(plane.yaw + plane.azimuth), .001f)
+        // Behind the viewer the limit follows the screen's direction, across the ±180° seam.
+        val behind = Plane(0, x = 0f, depth = -2f, yaw = 180f)
+        assertEquals(180f, kotlin.math.abs(behind.azimuth), .001f)
+        assertEquals(MAX_FACING_ANGLE - 180f, behind.turned(90f).yaw, .001f)
+        assertEquals(position(side), position(side.turned(30f)))
+    }
+
+    private fun position(p: Plane) = Triple(p.x, p.y, p.depth)
+
+    @Test fun orbitCirclesTheViewerKeepingDistanceHeightAndFacing() {
+        val ahead = Plane(0, y = .4f, depth = 2f)
+        val side = ahead.orbit(90f)
+        assertEquals(2f, side.x, .0001f)
+        assertEquals(0f, side.depth, .0001f)
+        assertEquals(-90f, side.yaw, .0001f)
+        assertEquals(.4f, side.y, 0f)
+        val behind = side.orbit(90f)
+        assertEquals(-2f, behind.depth, .0001f)
+        assertEquals(-180f, behind.yaw, .0001f)
+        assertEquals(behind, behind.bounded())
+        val left = ahead.orbit(-90f)
+        assertEquals(-2f, left.x, .0001f)
+        assertEquals(90f, left.yaw, .0001f)
+        // A panel angled away from the viewer keeps the same angle to it.
+        val angled = Plane(0, x = .5f, depth = 2f, yaw = 10f)
+        val moved = angled.orbit(-120f)
+        assertEquals(angled.distance, moved.distance, .0001f)
+        assertEquals(wrapDegrees(angled.yaw + angled.azimuth), wrapDegrees(moved.yaw + moved.azimuth), .001f)
+        assertEquals(ahead, ahead.orbit(0f))
+    }
+
+    @Test fun savedPlacementsStayPutAndDistanceIsLimitedAlongTheDirection() {
+        val legacy = listOf(Plane(0, x = -6.24f, depth = 10f, yaw = -80f), Plane(1, depth = .55f, yaw = 80f)) +
+            List(5, ::initialPlane)
+        assertEquals(legacy, legacy.map { it.bounded() })
+        val tooClose = Plane(0, x = .1f, depth = -.2f).bounded()
+        assertEquals(MIN_PANEL_DISTANCE, tooClose.distance, .0001f)
+        assertEquals(Plane(0, x = .1f, depth = -.2f).azimuth, tooClose.azimuth, .001f)
+        assertEquals(MAX_PANEL_DISTANCE, Plane(0, x = 30f, depth = 0f).bounded().x, .0001f)
+        assertEquals(Plane(0, x = 0f, depth = 2.2f), Plane(0, x = Float.NaN, depth = 1f).bounded())
+        assertEquals(Plane(0, x = 0f, depth = MIN_PANEL_DISTANCE), Plane(0, x = 0f, depth = 0f).bounded())
+        assertEquals(-90f, Plane(0, yaw = 270f).bounded().yaw, 0f)
+        assertEquals(0f, Plane(0, yaw = Float.POSITIVE_INFINITY).bounded().yaw, 0f)
+        val closer = Plane(0, x = 1f, depth = -1f).atDistance(.7f)
+        assertEquals(.7f, closer.distance, .0001f)
+        assertEquals(135f, closer.azimuth, .001f)
+        assertEquals(MAX_PANEL_DISTANCE, Plane(0, depth = 2f).atDistance(40f).depth, 0f)
+        assertEquals(-180f, wrapDegrees(180f), 0f)
+        assertEquals(170f, wrapDegrees(-190f), .0001f)
+        assertEquals(10f, wrapDegrees(370f), .0001f)
     }
 
     @Test fun temporaryEnlargementKeepsPoseAspectAndOriginalSize() {

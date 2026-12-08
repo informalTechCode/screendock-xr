@@ -56,11 +56,13 @@ Open **Controls → Open external workspace** and select the glasses. In the con
 
 | What you want to do | On the phone trackpad |
 | --- | --- |
-| Move the selected screen | To pick a feed, open **Controls**, tap its display tab and tap **Done**. Tap **Move screen** and slide anywhere on the pad while looking through the glasses. Lift and slide again to move it farther. Use **Closer** or **Farther** to set its depth, then tap **Done moving**. |
+| Move the selected screen | To pick a feed, open **Controls**, tap its display tab and tap **Done**. Tap **Move screen** and slide anywhere on the pad while looking through the glasses. Lift and slide again to move it farther. The screen travels around you at the same distance and turns to keep facing you. With head tracking, turn toward your side or behind you and slide to bring it there. Use **Closer** or **Farther** to set its distance, then tap **Done moving**. |
 | Grab a screen directly | Slide the pointer onto the grip at the top center of the screen. Lift your finger, then touch and drag on the pad to move the screen. Release to place it. You can also point anywhere on the picture, hold, then slide. |
 | Resize | Point to the lower-right resize handle. Lift your finger, then touch and drag on the pad. Release at the size you want. |
 | Open settings | Point at the picture and tap for **Display settings**, or hold and release for **Quick Settings**. The settings open on the phone. |
 | Enlarge or restore | Double-tap the picture to enlarge it in place. Double-tap again to restore its size. |
-| Bring screens back into view | Open **Controls → Display settings → Recenter** to arrange the live screens in a centered row. |
+| Bring screens back into view | Open **Controls → Display settings → Recenter** to curve the live screens around your view. |
+
+Screens can sit anywhere around you. Each keeps its distance from you, which can range from 0.55 m to 12 m. **Recenter** curves the live screens around your view, with the middle screen or gap straight ahead and each screen turned to face you. **Display settings → Move, resize and angle** moves a screen **Around you** in 5° steps, keeping it turned toward you. **Arrange in a row** curves all screens at 2.3 m.
 
 Without head tracking, the layout stays fixed in your view as you turn. On supported glasses, enable **Controls → Glasses controls → Track [device name]** to look around your arrangement. Choose **Use tiled view** in **Glasses controls** for a grid, or **Use spatial layout** to return to floating screens. **Exit workspace** or Android **Back** returns to the phone preview. [Glasses support matrix](glasses-support.md)
