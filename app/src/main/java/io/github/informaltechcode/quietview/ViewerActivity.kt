@@ -1239,7 +1239,7 @@ class ViewerActivity : ComponentActivity() {
         dialogs.stepper(content, "Around you", "Left", "Right") { modify { p -> p.orbit(5f * it) } }
         dialogs.stepper(content, "Vertical", "Down", "Up") { modify { p -> p.copy(y = p.y + .12f * it) } }
         dialogs.stepper(content, "Distance", "Closer", "Farther") { modify { p -> p.atDistance(p.distance + .15f * it) } }
-        dialogs.stepper(content, "Angle", "Left", "Right") { modify { p -> p.copy(yaw = p.yaw + 5f * it) } }
+        dialogs.stepper(content, "Angle", "Left", "Right") { modify { p -> p.turned(5f * it) } }
         fun resize(horizontal: Boolean, step: Int) = modify { saved ->
             val shown = if (matchCapture) fullSpacePanel(saved) else saved
             val size = shown.size

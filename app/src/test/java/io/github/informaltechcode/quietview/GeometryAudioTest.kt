@@ -7,6 +7,7 @@ import io.github.informaltechcode.quietview.geometry.Aspect
 import io.github.informaltechcode.quietview.geometry.PictureFraming
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.arrange
+import io.github.informaltechcode.quietview.geometry.MAX_FACING_ANGLE
 import io.github.informaltechcode.quietview.geometry.MAX_PANEL_DISTANCE
 import io.github.informaltechcode.quietview.geometry.MIN_PANEL_DISTANCE
 import io.github.informaltechcode.quietview.geometry.Plane
@@ -153,6 +154,24 @@ class GeometryAudioTest {
         assertTrue(row.last().azimuth - row.first().azimuth < 360f)
         assertEquals(5, arrange(row, Arrangement.ROW).map { it.yaw }.toSet().size)
     }
+
+    @Test fun turningStopsBeforeAScreenFacesAway() {
+        // A screen to the viewer's right faces them at yaw -45°.
+        val side = Plane(0, x = 2f, depth = 2f, yaw = -45f)
+        assertEquals(-40f, side.turned(5f).yaw, .001f)
+        var plane = side
+        repeat(36) { plane = plane.turned(5f) }
+        assertEquals(MAX_FACING_ANGLE, wrapDegrees(plane.yaw + plane.azimuth), .001f)
+        repeat(72) { plane = plane.turned(-5f) }
+        assertEquals(-MAX_FACING_ANGLE, wrapDegrees(plane.yaw + plane.azimuth), .001f)
+        // Behind the viewer the limit follows the screen's direction, across the ±180° seam.
+        val behind = Plane(0, x = 0f, depth = -2f, yaw = 180f)
+        assertEquals(180f, kotlin.math.abs(behind.azimuth), .001f)
+        assertEquals(MAX_FACING_ANGLE - 180f, behind.turned(90f).yaw, .001f)
+        assertEquals(position(side), position(side.turned(30f)))
+    }
+
+    private fun position(p: Plane) = Triple(p.x, p.y, p.depth)
 
     @Test fun orbitCirclesTheViewerKeepingDistanceHeightAndFacing() {
         val ahead = Plane(0, y = .4f, depth = 2f)

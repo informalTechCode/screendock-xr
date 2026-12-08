@@ -15,6 +15,7 @@ const val CENTERED_ROW_DEPTH = 2.2f
 /** Closest and farthest horizontal distance of a panel center from the viewer. */
 const val MIN_PANEL_DISTANCE = .55f
 const val MAX_PANEL_DISTANCE = 12f
+const val MAX_FACING_ANGLE = 80f
 private const val ROW_GAP = .12f
 private const val ARRANGED_ROW_RADIUS = 2.3f
 
@@ -135,6 +136,12 @@ data class Plane(
         val next = target.coerceIn(MIN_PANEL_DISTANCE, MAX_PANEL_DISTANCE)
         if (current < .0001f) return copy(x = 0f, depth = next)
         return copy(x = x * next / current, depth = depth * next / current)
+    }
+
+    /** Turns the panel by [degrees], keeping it within [MAX_FACING_ANGLE] of facing the viewer. */
+    fun turned(degrees: Float): Plane {
+        val facing = wrapDegrees(yaw + azimuth + degrees).coerceIn(-MAX_FACING_ANGLE, MAX_FACING_ANGLE)
+        return copy(yaw = wrapDegrees(facing - azimuth))
     }
 
     fun bounded(): Plane {

@@ -414,8 +414,9 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         private fun runRayNeo(usb: GlassesUsb, driver: GlassesDriver) {
             val gt = driver == GlassesDriver.RAYNEO_GT
             if (!usb.send(RayNeoAir.command(RayNeoAir.GET_INFO))) throw IOException()
-            // GT firmware answers device info in its own layout, so its USB identity alone selects the GT profile.
-            val info = readRayNeoInfo(usb)
+            // GT firmware answers device info in its own layout, so its USB identity alone selects the GT profile
+            // and the app does not wait for an Air answer.
+            val info = if (gt) null else readRayNeoInfo(usb)
             if (info == null && !gt) throw IOException()
             // A GT reports its board in every packet, so its mount is chosen from the first one.
             var filter = if (gt) null else InertialOrientation(RayNeoAir.mount(gt = false, board = info?.board))

@@ -156,7 +156,8 @@ internal class GlassesUsb(
 
     private fun queueRead(): Boolean {
         if (readCount > 0 || readPending) return true
-        inBuffer.clear()
+        // Ask for one packet at most, so a full-size packet shorter than 64 bytes still ends the transfer.
+        inBuffer.clear().limit(minOf(HID_REPORT_BYTES, sensor.input.maxPacketSize))
         readPending = input.queue(inBuffer)
         return readPending
     }
