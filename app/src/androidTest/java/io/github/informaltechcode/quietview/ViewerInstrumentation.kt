@@ -1119,10 +1119,10 @@ class ViewerInstrumentation : Instrumentation() {
                 check(pointer.hits.slotAt(pointer.position) == original.slot)
                 val dropped = move.position(original, pointer.hits)
                 check(abs(dropped.azimuth - 90f) < .01f)
-                pixel(75 to 80)
+                val previewPixel = pixel(55 to 80)
                 check(renderer.ready() && renderer.draw(gripScene.copy(planes = listOf(dropped)), 300, 160, turned))
                 check(pointer.hits.slotAt(pointer.position) == original.slot)
-                pixel(75 to 80)
+                check(pixel(55 to 80) == previewPixel)
                 check(renderer.ready() && renderer.draw(panels, 300, 160, CameraView(blank = true)))
                 check(pointer.hits.slotAt(pointer.position) == null && pixel(75 to 80) == Color.BLACK)
             }

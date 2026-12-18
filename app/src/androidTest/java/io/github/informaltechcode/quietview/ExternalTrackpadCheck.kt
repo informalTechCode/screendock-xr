@@ -94,7 +94,7 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
     fun stroke(dx: Float = 0f, dy: Float = 0f, hold: Boolean = false, cancel: Boolean = false, afterMove: () -> Unit = {}) {
         val start = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, start, .45f, .45f)
-        if (hold) SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        if (hold) await { field(pad, "held") == true }
         if (dx != 0f || dy != 0f) {
             touch(MotionEvent.ACTION_MOVE, start, .45f + dx, .45f + dy)
             afterMove()
@@ -148,11 +148,13 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         tap("Rotate picture")
         tap("0° · Original")
         await { layout[1] == right }
+        val originalGrip = checkNotNull(pointer.hits.target(1, PanelHandle.MOVE))
         doubleTap()
         await { field(activity, "enlarged") == 1 }
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 50)
         doubleTap()
-        await { field(activity, "enlarged") == null }
+        // The display worker may still be drawing the enlarged grip when the activity restores the size.
+        await { field(activity, "enlarged") == null && pointer.hits.target(1, PanelHandle.MOVE) == originalGrip }
 
         val before = checkNotNull(pointer.hits.target(1))
         aim(PanelHandle.MOVE)
@@ -248,7 +250,8 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
                 check(field(external, "lease") === lease && external.pointer === pointer)
                 check(external.brightness == 55 && external.refreshRates()?.preferredModeId == advertised.id)
             }
-            await { (field(presentation(), "scene") as View).isAttachedToWindow }
+            val previousHits = pointer.hits
+            await { (field(presentation(), "scene") as View).isAttachedToWindow && pointer.hits !== previousHits }
         }
 
         tap("Controls")
