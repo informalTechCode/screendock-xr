@@ -116,6 +116,12 @@ class TrackingTest {
         assertNull(unwrapped.advance(1_000L, 6))
         assertNull(unwrapped.advance(999L, 7))
         assertEquals(10L, unwrapped.advance(1_010L, 10))
+        for (clock in listOf(wrapped, unwrapped)) {
+            val frozen = if (clock === wrapped) 42L else 1_010L
+            for (second in 1L..5L) assertNull(clock.advance(frozen, second * 1_000_000_000L))
+            assertEquals(0L, clock.advance(frozen + 1, 5_100_000_000L))
+            assertEquals(1L, clock.advance(frozen + 2, 5_101_000_000L))
+        }
     }
 
     @Test fun recenterKeepsAnIndependentOriginAndHoldsDirectionAcrossTrackingLoss() {

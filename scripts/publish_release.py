@@ -69,7 +69,24 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def verify_assets(delivery, sha, run):
+def signing_attempt(repo, run):
+    if run["run_attempt"] == 1:
+        return 1
+    # A retry of just the install job reuses the successful sign job's output.
+    pages = api([
+        "--paginate", "--slurp", "--method", "GET", f"{repo}/actions/runs/{run['id']}/jobs",
+        "-f", "filter=all", "-F", "per_page=100",
+    ])
+    jobs = [job for page in pages for job in page["jobs"] if job["name"] == "sign"
+            and job["run_id"] == run["id"] and job["head_sha"] == run["head_sha"]
+            and 1 <= job["run_attempt"] <= run["run_attempt"]]
+    latest = max(jobs, key=lambda job: job["run_attempt"], default=None)
+    require(latest is not None and latest["conclusion"] == "success",
+            "Could not verify a successful signing job for this Android run.")
+    return latest["run_attempt"]
+
+
+def verify_assets(delivery, sha, run, signed_attempt):
     build_file = subprocess.check_output(["git", "show", f"{sha}:app/build.gradle.kts"], encoding="utf-8")
     versions = re.findall(r'^\s*versionName = "([0-9]+\.[0-9]+\.[0-9]+)"$', build_file, re.MULTILINE)
     require(len(versions) == 1, "Could not determine Android versionName from main.")
@@ -104,7 +121,7 @@ def verify_assets(delivery, sha, run):
     inventory = subprocess.check_output(["git", "show", f"{sha}:{inventory_path}"])
     require(
         provenance["sourceCommit"] == sha and provenance["actionsRun"] == run["html_url"]
-        and provenance["actionsRunAttempt"] == run["run_attempt"] and provenance["viewers"] == manifests
+        and provenance["actionsRunAttempt"] == signed_attempt and provenance["viewers"] == manifests
         and provenance["sourceAndCompliance"] == {"file": archive, "sha256": digests[archive]}
         and provenance["dependencyInventorySha256"] == hashlib.sha256(inventory).hexdigest(),
         "Build provenance does not match the selected main run or its delivery.",
@@ -147,7 +164,7 @@ def publish(repo, sha, run, notes, folder):
         "gh", "run", "download", str(run["id"]), "--repo", os.environ["GITHUB_REPOSITORY"],
         "--name", artifact, "--dir", str(delivery),
     ], check=True)
-    version, code, assets = verify_assets(delivery, sha, run)
+    version, code, assets = verify_assets(delivery, sha, run, signing_attempt(repo, run))
     tag = f"v{version}"
     releases = list_releases(repo)
     require(not any(item["tag_name"] == tag for item in releases), f"A release or draft already exists for {tag}.")

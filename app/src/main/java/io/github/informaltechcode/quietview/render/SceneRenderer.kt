@@ -502,9 +502,11 @@ void main() {
         vec3 rgb = texture(pixels, p).rgb;
         float detail = 0.0;
         if (pictureClarity.x > 0.0) {
-            vec2 texel = 1.0 / vec2(dimensions);
-            vec2 dx = vec2(texel.x, 0.0);
-            vec2 dy = vec2(0.0, texel.y);
+            // Reach past the linear gray ramp along an antialiased text stroke.
+            // RGB textures have linear filtering, including between the first and second neighbors.
+            vec2 radius = 1.5 / vec2(dimensions);
+            vec2 dx = vec2(radius.x, 0.0);
+            vec2 dy = vec2(0.0, radius.y);
             vec3 neighbors = texture(pixels, p - dx).rgb + texture(pixels, p + dx).rgb
                            + texture(pixels, p - dy).rgb + texture(pixels, p + dy).rgb;
             detail = dot(rgb - 0.25 * neighbors, luminance);
@@ -520,8 +522,12 @@ void main() {
     if (pictureClarity.x > 0.0) {
         ivec2 dx = ivec2(1, 0);
         ivec2 dy = ivec2(0, 1);
-        detail = y - 0.25 * (lumaAt(sampleAt - dx) + lumaAt(sampleAt + dx)
-                          + lumaAt(sampleAt - dy) + lumaAt(sampleAt + dy));
+        // Packed YUY2 needs explicit interpolation between the one- and two-pixel luma samples.
+        float nearSum = lumaAt(sampleAt - dx) + lumaAt(sampleAt + dx)
+                      + lumaAt(sampleAt - dy) + lumaAt(sampleAt + dy);
+        float farSum = lumaAt(sampleAt - 2 * dx) + lumaAt(sampleAt + 2 * dx)
+                     + lumaAt(sampleAt - 2 * dy) + lumaAt(sampleAt + 2 * dy);
+        detail = y - 0.125 * (nearSum + farSum);
     }
     float u = pair.g - 128.0 / 255.0;
     float v = pair.a - 128.0 / 255.0;

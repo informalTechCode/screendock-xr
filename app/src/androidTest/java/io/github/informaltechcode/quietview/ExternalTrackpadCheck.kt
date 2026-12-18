@@ -27,7 +27,11 @@ import io.github.informaltechcode.quietview.render.PointerHits
 import io.github.informaltechcode.quietview.render.PointerPosition
 import io.github.informaltechcode.quietview.render.RenderFrame
 import io.github.informaltechcode.quietview.render.RenderSource
+import io.github.informaltechcode.quietview.tracking.AuraFrames
+import io.github.informaltechcode.quietview.tracking.AuraInputControl
+import io.github.informaltechcode.quietview.tracking.GlassesDisplayMode
 import io.github.informaltechcode.quietview.workspace.ExternalWorkspace
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.abs
@@ -277,7 +281,39 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         await { external.pointer === resumed && resumed.hits.target(0) != null && resumed.hits.target(1) != null &&
             resumed.hits.target(1, PanelHandle.MOVE) == null }
 
-        tap("Exit workspace")
+        tap("Controls")
+        tap("Glasses controls")
+        val oldModeButton = mainCall { checkNotNull(button("Use spatial layout")) }
+        mainCall {
+            external.stop()
+            external.show(display)
+            check(oldModeButton.performClick())
+            check(field(activity, "externalTiles") == false)
+            check(external.isPresenting && external.pointer !== resumed)
+        }
+        await { button("Use spatial layout") == null }
+        // A mode change can dismiss a real Presentation while leaving its Android display valid.
+        // Supply the same readback as a connected Aura without opening any USB or network session.
+        var attached = true
+        val input = AuraInputControl({ attached }) {}
+        val now = System.nanoTime()
+        checkNotNull(input.nextCommand(now))
+        val monoReply = ByteBuffer.allocate(12).putShort(0x2821).putInt(6).putInt(1).putShort(0x2200).array()
+        val wire = AuraFrames(ByteArrayInputStream(monoReply))
+        input.reply(checkNotNull(wire.next()), wire, now)
+        val beforeChange = mainCall {
+            val panel = presentation()
+            check(!external.requestAuraInput(resumed, input, GlassesDisplayMode.SIDE_BY_SIDE))
+            check(external.requestAuraInput(checkNotNull(external.pointer), input, GlassesDisplayMode.SIDE_BY_SIDE))
+            panel.dismiss()
+            panel
+        }
+        await { external.isPresenting && presentation() !== beforeChange && secure(presentation()) }
+        mainCall {
+            attached = false
+            presentation().dismiss()
+        }
+        await { !external.isPresenting && !external.awaitingModeDisplay && field(external, "lease") == null }
         screenEvent(Intent.ACTION_SCREEN_OFF)
         screenEvent(Intent.ACTION_USER_PRESENT)
         mainCall {

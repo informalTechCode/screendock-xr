@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray
 import java.util.function.Consumer
 import kotlin.math.abs
 
-/** Exercises the registered headset recenter callback against the native panels and persisted layout. */
+/** System events move the workspace. The explicit Recenter action also arranges the live panels. */
 internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, workspace: AuraWorkspace, original: List<Plane>) {
     val scene = (field(workspace, "session") as Session).scene
     @Suppress("UNCHECKED_CAST")
@@ -41,8 +41,7 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
     val controller = scene.mainPanelEntity
     val priorScale = controller.getScale(Space.ACTIVITY)
     val controllerScale = 1.6f
-    val recommendation = Pose(Vector3(.36f, .29f, -1.87f),
-        Quaternion.fromAxisAngle(Vector3.Up, 34f) * Quaternion.fromAxisAngle(Vector3.Right, -9f))
+    val tilt = Quaternion.fromAxisAngle(Vector3.Right, -19f) * Quaternion.fromAxisAngle(Vector3(0f, 0f, 1f), 13f)
 
     val widths = listOf(.75f, 1.8f, .45f, .62f, 1.35f)
     val scattered = original.map { plane ->
@@ -57,6 +56,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
     try {
         controller.setScale(controllerScale, Space.ACTIVITY)
         for (live in cases) {
+            val recommendation = if (live.size % 2 == 1) Pose(Vector3(0f, 0f, 0f), tilt) else
+                Pose(Vector3(.36f, .29f, -1.87f), Quaternion.fromAxisAngle(Vector3.Up, 34f) * tilt)
             store.replace(scattered)
             allSources.forEach { (slot, source) -> feeds.set(slot, if (slot in live) source else null) }
             workspace.update(live.map { scattered[it] })
@@ -67,6 +68,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
             val scales = entities.map { it.getScale(Space.ACTIVITY) }
             check(abs(entities.first().getPose().translation.y - scattered[slots.first()].y) < .004f)
             onSpaceChange.accept(SpaceChangeEvent(recommendation, .82f))
+            check(store.visible == scattered.sortedBy { it.slot })
+            check(workspace.recenter())
 
             fun checkRow(): List<Float> {
                 check(panels.keys == live.toSet())
@@ -82,8 +85,8 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
                     check((local - Vector3(plane.x, plane.y, -plane.depth)).length < .004f)
                     val actual = recommendation.inverse.compose(entity.getPose(Space.ACTIVITY))
                     check(abs(actual.rotation.dot(Quaternion.Identity)) > .9999f &&
-                        abs(actual.translation.y) < .004f && abs(actual.translation.z + .60f) < .004f) {
-                        "Display ${plane.slot + 1} should sit 0.60 m behind the recommended pose, got $actual"
+                        abs(actual.translation.y) < .004f && abs(actual.translation.z) < .004f) {
+                        "Display ${plane.slot + 1} should lie in the recommended plane, got $actual"
                     }
                     check(entity.size == sizes[index] && abs(entity.getScale(Space.ACTIVITY) - scales[index]) < .001f)
                     actual.translation.x
@@ -93,9 +96,17 @@ internal fun ViewerInstrumentation.checkWorkspaceRecenter(activity: Activity, wo
                     check(centers[i - 1] + halfWidths[i - 1] <= centers[i] - halfWidths[i] + .004f) { "Overlapping or unsorted row: $centers" }
                 }
                 val middle = centers.size / 2
-                val center = if (centers.size % 2 == 1) centers[middle] else
-                    (centers[middle - 1] + halfWidths[middle - 1] + centers[middle] - halfWidths[middle]) / 2f
-                check(abs(center) < .004f) { "Wrong recenter point $center for live slots $slots, centers $centers" }
+                val visualCenter = if (centers.size % 2 == 1) entities[middle].getPose(Space.ACTIVITY).translation else {
+                    // Measure the facing edges in activity space, including each panel's scale and tilt.
+                    val left = entities[middle - 1]
+                    val right = entities[middle]
+                    val leftEdge = left.transformPoseTo(Pose(Vector3(left.size.width / 2f, 0f, 0f)), scene.activitySpace)
+                    val rightEdge = right.transformPoseTo(Pose(Vector3(-right.size.width / 2f, 0f, 0f)), scene.activitySpace)
+                    (leftEdge.translation + rightEdge.translation) * .5f
+                }
+                check((visualCenter - recommendation.translation).length < .004f) {
+                    "Live slots $slots are centered at $visualCenter, expected ${recommendation.translation}"
+                }
                 val key = checkNotNull(scene.keyEntity).getPose(Space.ACTIVITY)
                 check((key.translation - recommendation.translation).length < .004f)
                 val controls = recommendation.inverse.compose(controller.getPose(Space.ACTIVITY))
@@ -134,7 +145,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         val origin = key.getPose(Space.ACTIVITY).inverse
         val panels = field(workspace, "panels") as Map<*, *>
         val persisted = LayoutStore(activity)
-        for ((plane, distance) in listOf(near to .60f, far to .97f)) {
+        for ((plane, distance) in listOf(near to 0f, far to .37f)) {
             check(persisted[plane.slot] == plane && store[plane.slot] == plane) {
                 "Expected saved Display ${plane.slot + 1} placement $plane, got ${persisted[plane.slot]}"
             }
@@ -156,7 +167,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         }
         await { !workspace.active }
         runOnMainSync { workspace.toggle() }
-        await { workspace.active && field(workspace, "enteringFullSpace") == false && scene.keyEntity !== scene.mainPanelEntity &&
+        await { workspace.active && scene.keyEntity !== scene.mainPanelEntity &&
             (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
         waitForIdleSync()
         runOnMainSync { checkPlacement() }
@@ -170,7 +181,7 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         }
         await { !workspace.active }
         runOnMainSync { lockEvents.onReceive(activity, Intent(Intent.ACTION_USER_PRESENT)) }
-        await { workspace.active && field(workspace, "enteringFullSpace") == false &&
+        await { workspace.active &&
             (field(workspace, "panels") as Map<*, *>).keys.containsAll(listOf(0, 1)) }
         runOnMainSync { checkPlacement() }
 
@@ -195,14 +206,12 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
             workspace.update(listOf(near, far))
             checkPlacement()
         }
-        await { field(workspace, "enteringFullSpace") == false }
         runOnMainSync {
             onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
-            check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
+            checkPlacement()
         }
 
-        // A runtime can enter Full Space without sending a recommended pose. A later headset
-        // recenter must still arrange the row in that session.
+        // A runtime can omit the initial event and send multiple recommendations well after entry.
         mainCall {
             store.update(listOf(near, far))
             workspace.update(store.visible)
@@ -211,13 +220,15 @@ internal fun ViewerInstrumentation.checkWorkspaceReentryDistance(activity: Activ
         await { !workspace.active }
         try {
             mainCall { scene.setSpaceChangedListener {}; workspace.toggle() }
-            await {
-                workspace.active && scene.keyEntity !== scene.mainPanelEntity &&
-                    SystemClock.uptimeMillis() >= (field(workspace, "entryRecommendationDeadline") as Long)
-            }
+            await { workspace.active && scene.keyEntity !== scene.mainPanelEntity }
+            SystemClock.sleep(1_100)
             mainCall {
                 checkPlacement()
-                onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f)), 1f))
+                repeat(2) {
+                    onSpaceChange.accept(SpaceChangeEvent(Pose(Vector3(0f, 0f, -2f - it)), 1f))
+                    checkPlacement()
+                }
+                check(workspace.recenter())
                 check(store[far.slot].yaw == 0f && store[far.slot].depth == store[near.slot].depth)
             }
         } finally {

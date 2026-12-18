@@ -522,6 +522,25 @@
       "notices": [
         "THIRD_PARTY_NOTICES.md"
       ]
+    },
+    {
+      "coordinate": "org.khronos.openxr:openxr_loader_for_android:1.1.49",
+      "spdx": "Apache-2.0",
+      "packaging": "aar",
+      "distribution": "https://repo.maven.apache.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.49/openxr_loader_for_android-1.1.49.aar",
+      "distribution_sha256": "9a731db8a21bfc5c4be47c8862a508a2e4db3d7167062dc65683cedf7563f0cd",
+      "source": "https://github.com/KhronosGroup/OpenXR-SDK-Source/tree/47c4761d05b27f884247480ac3fb8a6657907325",
+      "source_archive": "https://repo.maven.apache.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.49/openxr_loader_for_android-1.1.49-sources.jar",
+      "source_sha256": "d150d023a872ebf8a01f5dfc25d5f5217de6c0d699025173ecec2516513ce30c",
+      "license_text": "LICENSES/Apache-2.0.txt",
+      "notices": [
+        "THIRD_PARTY_NOTICES.md",
+        "LICENSES/OpenXR-jnipp.txt",
+        "LICENSES/OpenXR-JsonCpp.txt",
+        "LICENSES/OpenXR-Boost-1.0.txt",
+        "LICENSES/OpenXR-libcxx.txt",
+        "LICENSES/OpenXR-libcxxabi.txt"
+      ]
     }
   ],
   "native_libraries": [
@@ -534,6 +553,26 @@
       "source": "app/src/main/cpp",
       "spdx": "MIT",
       "license_text": "LICENSE"
+    },
+    {
+      "name": "libscreendock_xr_head.so",
+      "abis": [
+        "arm64-v8a",
+        "x86_64"
+      ],
+      "source": "app/src/main/cpp",
+      "spdx": "MIT",
+      "license_text": "LICENSE"
+    },
+    {
+      "name": "libopenxr_loader.so",
+      "abis": [
+        "arm64-v8a",
+        "x86_64"
+      ],
+      "coordinate": "org.khronos.openxr:openxr_loader_for_android:1.1.49",
+      "spdx": "Apache-2.0",
+      "license_text": "LICENSES/Apache-2.0.txt"
     }
   ]
 }

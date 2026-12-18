@@ -6,7 +6,9 @@ Each viewer process has a 224 MiB capture budget shared across its inputs. Reser
 
 The renderer uploads a texture on frame change. YUY2 uses a packed texture and a shader for color conversion. MJPEG uses Android’s JPEG decoder into reusable Bitmap storage, then a direct GL upload. One mesh and shader program serve each GLES destination. The ordinary glasses workspace shares one render engine and one per-source texture across eyes. The Android XR compositor produces the final spatial view, using one app-owned surface per live panel.
 
-Conservative frustum culling skips updates for offscreen panels. Capture continues to drain endpoints. Automatic mode prefers YUY2 and selects the highest 30 fps resolution within that format when available. If that format has no 30 fps mode, input count and thermal status help select another advertised mode at open time. Manual selection preserves the requested mode during operation. Rendering and frame leases impose bounded in-flight work without a five-source barrier.
+Conservative frustum culling skips updates for offscreen panels. Capture continues to drain endpoints. Rendering and frame leases impose bounded in-flight work without a five-source barrier.
+
+Automatic mode requests the highest pixel count the card advertises across YUY2 and MJPEG. At the same resolution it prefers YUY2, which avoids JPEG decoding, then 30 or 29.97 fps within the selected format and resolution. To reduce decode load on a card whose largest mode is MJPEG, you can select a smaller YUY2 mode under **Controls → Capture format & resolution**. [Choose a capture mode](capture-compatibility.md#choose-a-mode)
 
 For the active display’s frame counters and buffer reservation, open **Controls → Application settings**, turn on **Developer tools** and choose **Capture statistics**. The budget is reserved per negotiated source. For example, the tested 1080p30 MJPEG card reserved 44,642 KiB of capture buffer capacity. PSS is a separate, device-level metric that includes proportional shared resources and can change as pages become resident. Neither budget value is a measurement of source-to-eye latency.
 
