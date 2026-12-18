@@ -97,7 +97,7 @@ jobs:
           script: bash scripts/check_ci_viewers.sh
       - name: Keep test and lint results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports-${{ github.run_attempt }}
           path: |
@@ -108,7 +108,7 @@ jobs:
             unsigned/software-bill-of-materials.json
           retention-days: 14
       - name: Keep checked unsigned inputs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned-viewers
           path: unsigned/
@@ -193,7 +193,7 @@ jobs:
           fi
       - name: Verify signed APKs and assemble delivery files
         run: bash scripts/package_delivery.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-pending-installation
           path: delivery/
@@ -247,7 +247,7 @@ jobs:
           disable-animations: true
           script: bash scripts/smoke_install.sh delivery
       - name: Publish verified signed delivery to Actions
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ScreenDock-XR-signed-${{ github.run_number }}-${{ github.run_attempt }}
           path: delivery/
