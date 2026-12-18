@@ -56,7 +56,7 @@ Open **Controls → Open external workspace** and select the glasses. In the con
 
 | What you want to do | On the phone trackpad |
 | --- | --- |
-| Move the selected screen | To pick a feed, open **Controls**, tap its display tab and tap **Done**. Tap **Move screen** and slide anywhere on the pad while looking through the glasses. Lift and slide again to move it farther. The screen travels around you at the same distance and turns to keep facing you. With head tracking, turn toward your side or behind you and slide to bring it there. Use **Closer** or **Farther** to set its distance, then tap **Done moving**. |
+| Move the selected screen | To pick a feed, open **Controls**, tap its display tab and tap **Done**. Tap **Move screen** and slide anywhere on the pad while looking through the glasses. The screen travels around you at the same distance and turns to keep facing you. With head tracking, you can hold your finger still on the pad and turn your head to carry the screen with you. Lift to place it. Use **Closer** or **Farther** to set its distance, then tap **Done moving**. |
 | Grab a screen directly | Slide the pointer onto the grip at the top center of the screen. Lift your finger, then touch and drag on the pad to move the screen. Release to place it. You can also point anywhere on the picture, hold, then slide. |
 | Resize | Point to the lower-right resize handle. Lift your finger, then touch and drag on the pad. Release at the size you want. |
 | Open settings | Point at the picture and tap for **Display settings**, or hold and release for **Quick Settings**. The settings open on the phone. |

@@ -2,6 +2,7 @@
 package io.github.informaltechcode.quietview.render
 
 import io.github.informaltechcode.quietview.geometry.Plane
+import io.github.informaltechcode.quietview.geometry.wrapDegrees
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -19,6 +20,21 @@ internal data class PointerPosition(val x: Float, val y: Float) {
 internal class ScenePointer {
     @Volatile var position = PointerPosition(.5f, .5f)
     @Volatile var hits = PointerHits()
+}
+
+/** Immutable drag input shared by the display worker and the drop handler. Always start from the saved plane. */
+class PanelMove internal constructor(
+    internal val slot: Int,
+    private val anchor: Pair<Float, Float>,
+    private val point: PointerPosition,
+) {
+    internal fun position(plane: Plane, hits: PointerHits): Plane {
+        val ray = hits.aroundViewer(point, plane.distance) ?: return plane
+        val turn = wrapDegrees(ray.first - anchor.first)
+        val rise = ray.second - anchor.second
+        if (turn == 0f && rise == 0f) return plane
+        return plane.orbit(turn).copy(y = plane.y + rise).bounded()
+    }
 }
 
 /** Bounds on the rendered quad, with positive Y toward the top of the panel. */

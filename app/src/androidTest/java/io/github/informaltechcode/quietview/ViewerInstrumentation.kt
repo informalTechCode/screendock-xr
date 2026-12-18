@@ -56,6 +56,7 @@ import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.render.CameraView
 import io.github.informaltechcode.quietview.render.FrameAccess
 import io.github.informaltechcode.quietview.render.PanelHandle
+import io.github.informaltechcode.quietview.render.PanelMove
 import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderFrame
 import io.github.informaltechcode.quietview.render.RenderScene
@@ -1108,6 +1109,20 @@ class ViewerInstrumentation : Instrumentation() {
                         "$grip did not highlight under the pointer in both eyes"
                     }
                 }
+                // Hold the same pointer through a 90° head turn. The preview and drop use the same ray.
+                pointer.position = PointerPosition(.5f, .5f)
+                val original = gripScene.planes.single()
+                val anchor = checkNotNull(pointer.hits.aroundViewer(pointer.position, original.distance))
+                val move = PanelMove(original.slot, anchor, pointer.position)
+                val turned = CameraView(y = -.70710677f, w = .70710677f, sideBySide = true)
+                check(renderer.ready() && renderer.draw(gripScene.copy(move = move), 300, 160, turned))
+                check(pointer.hits.slotAt(pointer.position) == original.slot)
+                val dropped = move.position(original, pointer.hits)
+                check(abs(dropped.azimuth - 90f) < .01f)
+                pixel(75 to 80)
+                check(renderer.ready() && renderer.draw(gripScene.copy(planes = listOf(dropped)), 300, 160, turned))
+                check(pointer.hits.slotAt(pointer.position) == original.slot)
+                pixel(75 to 80)
                 check(renderer.ready() && renderer.draw(panels, 300, 160, CameraView(blank = true)))
                 check(pointer.hits.slotAt(pointer.position) == null && pixel(75 to 80) == Color.BLACK)
             }

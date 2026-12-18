@@ -260,8 +260,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             }
         }
 
-        private fun waitForPose() {
-            firstPoseDeadline = System.nanoTime() + 2_000_000_000L
+        private fun waitForPose(fromNanos: Long = System.nanoTime()) {
+            firstPoseDeadline = fromNanos + 2_000_000_000L
             publish(TrackingStatus.WAITING_FOR_POSE)
         }
 
@@ -317,8 +317,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                 if (!active()) return
                 val filter = InertialOrientation(model.sensorToHead)
                 val clock = DeviceTicks(wrapsAt32Bits = false)
-                val fov = verticalFov(model.diagonalFov)
-                mode(GlassesDisplayMode.UNKNOWN, fov)
+                mode(GlassesDisplayMode.UNKNOWN, model.verticalFovDegrees)
                 if (input != null) main.post {
                     if (active()) {
                         auraInput = input
@@ -420,29 +419,31 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             if (info == null && !gt) throw IOException()
             // A GT reports its board in every packet, so its mount is chosen from the first one.
             var filter = if (gt) null else InertialOrientation(RayNeoAir.mount(gt = false, board = info?.board))
-            val clock = DeviceTicks(wrapsAt32Bits = true)
+            var clock: RayNeoMotionClock? = null
             val fov = verticalFov(46f)
             mode(if (gt) GlassesDisplayMode.UNKNOWN else info?.mode ?: GlassesDisplayMode.UNKNOWN, fov)
             val firstAckDeadline = System.nanoTime() + 1_500_000_000L
-            var accepted = false
             try {
                 if (!usb.send(RayNeoAir.command(RayNeoAir.OPEN_IMU))) throw IOException()
                 var nextModeQuery = System.nanoTime() + MODE_QUERY_INTERVAL
                 while (active()) {
                     val count = read(usb)
-                    if (RayNeoAir.acknowledges(usb.report, count, RayNeoAir.OPEN_IMU, gt)) accepted = true
+                    if (clock == null && RayNeoAir.acknowledges(usb.report, count, RayNeoAir.OPEN_IMU, gt)) {
+                        clock = RayNeoMotionClock(gt, usb.receivedNanos)
+                        if (gt) waitForPose(clock.readyAt)
+                    }
                     if (filter == null) {
                         RayNeoAir.gtBoard(usb.report, count)?.let { filter = InertialOrientation(RayNeoAir.mount(gt = true, board = it)) }
                     }
                     if (!gt) RayNeoAir.deviceInfo(usb.report, count)?.let { mode(it.mode, fov) }
-                    val sample = if (accepted) RayNeoAir.sample(usb.report, count, gt) else null
-                    if (sample != null) {
+                    val sample = RayNeoAir.sample(usb.report, count, gt)
+                    if (clock != null && sample != null) {
                         val at = usb.receivedNanos
-                        val delta = clock.advance(sample.tick, at)
-                        if (delta != null) filter?.update(sample, delta * 0.0001f)?.let { pose(it, at) }
+                        val seconds = clock.advance(sample.tick, at)
+                        if (seconds != null) filter?.update(sample, seconds)?.let { pose(it, at) }
                     }
                     val now = System.nanoTime()
-                    if (!accepted && now >= firstAckDeadline) throw IOException()
+                    if (clock == null && now >= firstAckDeadline) throw IOException()
                     if (gt) {
                         // Keep the confirmation fresh. The GT's layout stays unknown, so the picture stays 2D.
                         if (now >= nextModeQuery) {

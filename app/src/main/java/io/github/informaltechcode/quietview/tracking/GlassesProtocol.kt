@@ -135,7 +135,8 @@ internal object VitureMcu {
             val left = f32(28)
             val up = f32(32)
             val norm = sqrt(w * w + forward * forward + left * left + up * up)
-            if (norm > .9f && norm < 1.1f) return Quaternion(-left, up, -forward, w).normalized()
+            // Only the short format carries Euler angles. Never reinterpret a bad quaternion.
+            return if (norm > .9f && norm < 1.1f) Quaternion(-left, up, -forward, w).normalized() else null
         }
         if (size < 12) return null
         val roll = f32(0)
@@ -153,6 +154,27 @@ internal object VitureMcu {
 }
 
 internal data class ImuSample(val tick: Long, val acceleration: Vector3, val rotationRate: Vector3)
+
+/** GT and GT Max gyro readings are unreliable just after OPEN_IMU. Count only fresh motion reports. */
+internal class RayNeoMotionClock(gt: Boolean, ackNanos: Long) {
+    val readyAt = ackNanos + if (gt) 4_000_000_000L else 0L
+    private val ticks = DeviceTicks(wrapsAt32Bits = true)
+    private var remaining = if (gt) 150 else 0
+    private var started = false
+
+    fun advance(tick: Long, at: Long): Float? {
+        val delta = ticks.advance(tick, at) ?: return null
+        if (remaining > 0) {
+            remaining--
+            return null
+        }
+        if (at < readyAt) return null
+        if (started) return delta * 0.0001f
+        // Initialize from gravity without integrating over the last discarded interval.
+        started = true
+        return 0f
+    }
+}
 
 internal object RayNeoAir {
     const val GET_INFO = 0

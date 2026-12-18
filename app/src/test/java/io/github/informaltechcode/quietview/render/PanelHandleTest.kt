@@ -92,9 +92,19 @@ class PanelHandleTest {
             this[12] = 1f
             this[15] = .5f
         }
-        val around = checkNotNull(PointerHits(inverseViewProjection = turned).aroundViewer(pointer(0f, 0f), 2f))
+        val hits = PointerHits(inverseViewProjection = turned)
+        val around = checkNotNull(hits.aroundViewer(pointer(0f, 0f), 2f))
         assertEquals(90f, around.first, .001f)
         assertEquals(0f, around.second, .0001f)
         assertNull(PointerHits().aroundViewer(pointer(0f, 0f), 2f))
+
+        val original = Plane(0, depth = 2f, yaw = 15f)
+        val held = PanelMove(0, 0f to 0f, pointer(0f, 0f))
+        val dropped = held.position(original, hits)
+        assertEquals(90f, dropped.azimuth, .001f)
+        assertEquals(-75f, dropped.yaw, .001f)
+        assertEquals(original.distance, dropped.distance, .001f)
+        assertEquals(dropped, held.position(original, hits))
+        assertEquals(original, held.position(original, PointerHits()))
     }
 }

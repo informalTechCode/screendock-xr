@@ -57,7 +57,6 @@ import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.curvedRow
-import io.github.informaltechcode.quietview.geometry.wrapDegrees
 import io.github.informaltechcode.quietview.geometry.MAX_PANEL_SIZE
 import io.github.informaltechcode.quietview.geometry.MIN_PANEL_SIZE
 import io.github.informaltechcode.quietview.setups.ViewerSetup
@@ -65,6 +64,7 @@ import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.RenderSource
 import io.github.informaltechcode.quietview.render.PanelHandle
+import io.github.informaltechcode.quietview.render.PanelMove
 import io.github.informaltechcode.quietview.render.PointerPosition
 import io.github.informaltechcode.quietview.render.ScenePointer
 import io.github.informaltechcode.quietview.render.SceneView
@@ -99,7 +99,7 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var trackpad: WorkspaceTrackpad
     private data class PanelDrag(
         val original: Plane, val source: RenderSource, val handle: PanelHandle, val anchor: Pair<Float, Float>,
-        val visual: Plane, var point: PointerPosition, var preview: Plane = original,
+        val visual: Plane, var point: PointerPosition, var resized: Plane? = null, var move: PanelMove? = null,
     )
     private var panelDrag: PanelDrag? = null
     private var externalTiles = false
@@ -561,15 +561,15 @@ class ViewerActivity : ComponentActivity() {
             val externalPlanes = when {
                 !externalTiles -> live.map { plane ->
                     val drag = panelDrag?.takeIf { it.original.slot == plane.slot }
-                    val positioned = drag?.preview ?: plane
-                    if (plane.slot == focused && !(drag?.handle == PanelHandle.RESIZE && positioned != plane))
+                    val positioned = drag?.resized ?: plane
+                    if (plane.slot == focused && positioned == plane)
                         positioned.enlargedInPlace() else positioned
                 }
                 focused != null -> live.filter { it.slot == focused }
                 else -> live
             }
             external.update(RenderScene(externalPlanes, spatial = !externalTiles, brightness = glassesSettings.brightness,
-                pictureClarity = clarity), tracked = trackingActive)
+                pictureClarity = clarity, move = panelDrag?.move), tracked = trackingActive)
         }
         if (screenAvailable && (live.isNotEmpty() || spatial)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1066,7 +1066,13 @@ class ViewerActivity : ComponentActivity() {
         val anchor = (if (handle == PanelHandle.RESIZE) hits.positionOnPlane(point, visual)
             else hits.aroundViewer(point, plane.distance)) ?: return false
         selected = slot
-        panelDrag = PanelDrag(plane, source, handle, anchor, visual, point)
+        val drag = PanelDrag(plane, source, handle, anchor, visual, point)
+        panelDrag = drag
+        // Move screen is explicit. For ordinary taps and holds wait for the drag threshold.
+        if (movingSlot != null) {
+            drag.move = PanelMove(slot, anchor, point)
+            redraw()
+        }
         return true
     }
 
@@ -1076,17 +1082,11 @@ class ViewerActivity : ComponentActivity() {
         val drag = panelDrag ?: return
         // Relative strokes in Move screen start at the view center, even if the selected panel is offscreen.
         drag.point = if (movingSlot != null) PointerPosition(drag.point.x + dx, drag.point.y + dy) else pointer.position
-        val hits = pointer.hits
-        drag.preview = when (drag.handle) {
-            PanelHandle.MOVE -> {
-                // Slide around the viewer at the same distance. The screen turns to keep its angle to you.
-                val position = hits.aroundViewer(drag.point, drag.original.distance) ?: return
-                drag.original.orbit(wrapDegrees(position.first - drag.anchor.first))
-                    .copy(y = drag.original.y + position.second - drag.anchor.second).bounded()
-            }
+        when (drag.handle) {
+            PanelHandle.MOVE -> drag.move = PanelMove(drag.original.slot, drag.anchor, drag.point)
             PanelHandle.RESIZE -> {
-                val position = hits.positionOnPlane(drag.point, drag.visual) ?: return
-                resizeFromCorner(drag.visual, position.first - drag.anchor.first, drag.anchor.second - position.second)
+                val position = pointer.hits.positionOnPlane(drag.point, drag.visual) ?: return
+                drag.resized = resizeFromCorner(drag.visual, position.first - drag.anchor.first, drag.anchor.second - position.second)
             }
         }
         redraw()
@@ -1112,11 +1112,15 @@ class ViewerActivity : ComponentActivity() {
     private fun releasePanel(save: Boolean) {
         val drag = panelDrag ?: return
         panelDrag = null
-        if (save && screenAvailable && external.isPresenting && !externalTiles && external.warning == null &&
+        val pointer = external.pointer
+        if (save && screenAvailable && pointer != null && !externalTiles && external.warning == null &&
             inputs.source(drag.original.slot) === drag.source &&
-            layout.visible.any { it == drag.original } && drag.preview != drag.original) {
-            if (drag.handle == PanelHandle.RESIZE && enlarged == drag.original.slot) enlarged = null
-            layout.update(drag.preview)
+            layout.visible.any { it == drag.original }) {
+            val placed = drag.move?.position(drag.original, pointer.hits) ?: drag.resized
+            if (placed != null && placed != drag.original) {
+                if (drag.handle == PanelHandle.RESIZE && enlarged == drag.original.slot) enlarged = null
+                layout.update(placed)
+            }
         }
         redraw()
     }

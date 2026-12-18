@@ -160,7 +160,7 @@ internal class WorkspaceTrackpad(
                     if (event.actionMasked == MotionEvent.ACTION_UP) {
                         down = false
                         if (grabbed) {
-                            release(moved)
+                            release(moved || moveMode)
                             freeStroke = moved && !held && !moveMode
                             grabbed = false
                         }

@@ -55,10 +55,16 @@ class GlassesIdentityTest {
         assertEquals(57f, XrealGlasses.ONE_PRO.diagonalFov, 0f)
         assertEquals(52f, XrealGlasses.ONE_S.diagonalFov, 0f)
         assertEquals(57f, XrealGlasses.ONE_PRO_PLUS.diagonalFov, 0f)
-        for (model in XrealGlasses.entries - XrealGlasses.AURA) assertEquals(XrealGlasses.ONE.sensorToHead, model.sensorToHead)
+        assertEquals(XrealGlasses.ONE.sensorToHead, XrealGlasses.ONE_PRO.sensorToHead)
+        assertEquals(XrealGlasses.ONE.sensorToHead, XrealGlasses.ONE_S.sensorToHead)
     }
 
-    @Test fun oneFamilyAxesAreAHalfTurnAboutXFromAura() {
+    @Test fun xreal1sUsesItsTallerEyeRaster() {
+        assertEquals(28.99f, XrealGlasses.ONE_S.verticalFovDegrees, .01f)
+        assertEquals(verticalFov(57f, 1920, 1080), XrealGlasses.ONE_PRO_PLUS.verticalFovDegrees, .001f)
+    }
+
+    @Test fun oneAxesAreAHalfTurnAboutXFromAura() {
         // At rest a One reports gravity along -Y and a right turn as positive Y rotation.
         val filter = InertialOrientation(XrealGlasses.ONE.sensorToHead)
         val level = ImuSample(0, Vector3(0f, -9.81f, 0f), Vector3.ZERO)
@@ -69,6 +75,21 @@ class GlassesIdentityTest {
         assertEquals(1f, forward.x, .0002f)
         assertEquals(0f, forward.y, .0002f)
         assertEquals(Quaternion.IDENTITY, XrealGlasses.AURA.sensorToHead)
+    }
+
+    @Test fun oneProPlusSeparatesRightTurnsFromShoulderTilts() {
+        val mount = XrealGlasses.ONE_PRO_PLUS.sensorToHead
+        // Synthetic sensor directions for a 35° mount. The level accelerometer points opposite a right turn.
+        val turn = Vector3(0f, .819152f, -.573576f)
+        val tilt = Vector3(0f, .573576f, .819152f)
+        val filter = InertialOrientation(mount)
+        val level = ImuSample(0, turn * -9.81f, Vector3.ZERO)
+        assertEquals(0f, filter.update(level, 0f)!!.rotationDistance(Quaternion.IDENTITY), .0001f)
+        assertEquals(-1f, mount.rotate(turn).y, .0001f)
+        assertEquals(0f, mount.rotate(turn).z, .0001f)
+        assertEquals(0f, mount.rotate(tilt).y, .0001f)
+        assertEquals(-1f, mount.rotate(tilt).z, .0001f)
+        assertEquals(1f, mount.rotate(Vector3(1f, 0f, 0f)).x, .0001f)
     }
 
     @Test fun rayNeoAirNamesUseTheStandardProfile() {
@@ -115,6 +136,27 @@ class GlassesIdentityTest {
         assertEquals(5_000_000L, RokidReports().sample(report.array(), 64)!!.tick)
         report.put(0, 4).put(1, 1)
         assertNull(max2.sample(report.array(), ROKID_COMBINED_BYTES))
+    }
+
+    @Test fun rayNeoGtDiscardsBothTheStartupIntervalAndTheFirst150FreshSamples() {
+        val ack = 100_000_000L
+        val gt = RayNeoMotionClock(gt = true, ack)
+        assertEquals(ack + 4_000_000_000L, gt.readyAt)
+        repeat(200) { assertNull(gt.advance(it * 20L, ack + it * 2_000_000L)) }
+        assertNull(gt.advance(39_999, gt.readyAt - 1))
+        assertEquals(0f, gt.advance(40_020, gt.readyAt)!!, 0f)
+        assertEquals(.002f, gt.advance(40_040, gt.readyAt + 2_000_000L)!!, .000001f)
+
+        val sparse = RayNeoMotionClock(gt = true, ack)
+        repeat(150) {
+            val at = ack + it * 30_000_000L
+            assertNull(sparse.advance(it * 300L, at))
+            assertNull(sparse.advance(it * 300L, at + 1))
+        }
+        assertEquals(0f, sparse.advance(45_000, ack + 4_500_000_000L)!!, 0f)
+        val air = RayNeoMotionClock(gt = false, ack)
+        assertEquals(0f, air.advance(0, ack)!!, 0f)
+        assertEquals(.002f, air.advance(20, ack + 2_000_000L)!!, .000001f)
     }
 
     @Test fun rayNeoGtPacketsCarryTheBoardIdInsteadOfALength() {
@@ -179,6 +221,16 @@ class GlassesIdentityTest {
         assertNull(VitureMcu.orientation(damaged, 64))
         assertNull(VitureMcu.orientation(frame, 40))
         assertNull(VitureMcu.orientation(frame.copyOf().also { it[1] = 0xFD.toByte() }, 64))
+    }
+
+    @Test fun vitureMcuRejectsBadLongQuaternionsEvenWithValidCrcAndFiniteEulerPrefix() {
+        for (w in listOf(0f, .8f, 1.2f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            val payload = ByteBuffer.allocate(36).apply {
+                putFloat(20, w)
+                position(36)
+            }
+            assertNull(VitureMcu.orientation(vitureMotionFrame(payload), 64))
+        }
     }
 
     @Test fun vitureMcuEulerFramesMatchTheQuaternionConvention() {

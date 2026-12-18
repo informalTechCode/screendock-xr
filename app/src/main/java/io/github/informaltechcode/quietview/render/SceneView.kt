@@ -23,6 +23,7 @@ data class RenderScene(
     val spatial: Boolean = false,
     val brightness: Int = 100,
     val pictureClarity: PictureClarity? = null,
+    val move: PanelMove? = null,
 )
 
 /** Its display-paced worker owns all EGL and texture resources. */
