@@ -21,7 +21,12 @@ VARIANTS = {
     "companion2": (BASE_ID + ".companion2", "ScreenDock XR Companion 2"),
 }
 ABI_MACHINES = {"arm64-v8a": 183, "x86_64": 62}
-VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET")
+VIEWER_PERMISSIONS = ("android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE",
+                      "android.permission.INTERNET", "android.permission.HEAD_TRACKING",
+                      "android.permission.RECORD_AUDIO", "android.permission.FOREGROUND_SERVICE",
+                      "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+                      "android.permission.POST_NOTIFICATIONS",
+                      "org.khronos.openxr.permission.OPENXR", "org.khronos.openxr.permission.OPENXR_SYSTEM")
 
 
 def require(condition, message):
@@ -120,22 +125,36 @@ def viewer_access_policy(manifest, app, expected_id):
     require(not any(item.name in {"permission-tree", "permission-group", "instrumentation"}
                     for item in manifest.children), "Unexpected manifest declaration")
     queries = child(manifest, "queries")
-    require(len(queries.children) == len(peers) and
+    require(len(queries.children) == len(peers) + 2 and
             {item.get("name") for item in queries.children if item.name == "package"} == peers,
-            "Package visibility must name both other suite viewers")
+            "Unexpected viewer package visibility")
+    broker = child(queries, "provider")
+    require(broker.attrs == {ANDROID + "authorities": "org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker"}
+            and not broker.children, "Unexpected OpenXR broker visibility")
+    intent = child(queries, "intent")
+    action = child(intent, "action")
+    require(not intent.attrs and len(intent.children) == 1 and not action.children and
+            action.attrs == {ANDROID + "name": "org.khronos.openxr.OpenXRRuntimeService"},
+            "Only the OpenXR runtime service may be queried by intent")
 
     components = {"activity", "activity-alias", "service", "receiver", "provider"}
     entries = [item for item in app.children if item.name in components]
     activity = child(app, "activity")
-    service = child(app, "service")
-    require(len(entries) == 2 and activity.get("exported") == "true" and
+    services = {item.get("name"): item for item in entries if item.name == "service"}
+    require(len(entries) == 3 and activity.get("exported") == "true" and
             activity.get("name") == f"{BASE_ID}.ViewerActivity", "Unexpected viewer components")
     filters = child(activity, "intent-filter")
     require(sorted((item.name, item.get("name", "")) for item in filters.children) == [
         ("action", "android.intent.action.MAIN"), ("category", "android.intent.category.LAUNCHER"),
     ], "Launcher intent filter must only expose the standard launcher")
-    require(service.get("name") == f"{BASE_ID}.peer.ViewerPeerService" and service.get("exported") == "true" and
+    service = services.get(f"{BASE_ID}.peer.ViewerPeerService")
+    require(service is not None and service.get("exported") == "true" and
             service.get("permission") == own_permission and not service.children, "Unexpected peer service exposure")
+    recovery = services.get(f"{BASE_ID}.audio.AudioRecoveryService")
+    # The compiled mediaProjection (0x20) and microphone (0x80) flags are additive.
+    require(recovery is not None and recovery.get("exported") == "false" and recovery.get("stopWithTask") == "true"
+            and int(recovery.get("foregroundServiceType", "0"), 0) == 0xa0 and not recovery.children,
+            "Audio recovery must be a private, task-scoped screen and microphone service")
     return permissions
 
 
@@ -162,6 +181,9 @@ def manifest_policy(aapt2, apk, expected_id, expected_label, expected_code, expe
     libraries = [item for item in app.children if item.name == "uses-library"]
     require(len(libraries) == 1 and libraries[0].get("name") == "com.android.extensions.xr" and
             libraries[0].get("required") == "false", "Unexpected installed viewer library requirements")
+    native_runtime = child(app, "uses-native-library")
+    require(native_runtime.get("name") == "libopenxr.google.so" and native_runtime.get("required") == "false",
+            "Only the optional installed Android XR native runtime may be used")
     badging = run(aapt2, "dump", "badging", apk)
     require(f"application-label:'{expected_label}'" in badging, f"Wrong launcher label for {apk.name}")
     return {"package": expected_id, "versionName": expected_version, "versionCode": expected_code,
@@ -216,9 +238,8 @@ def archive_policy(apk, signed):
                 dex = archive.read(name)
                 for marker in (b"export_ui_fixture", b"viewerLaunchAndFiveDisplayControls", b"Lorg/junit/Test;"):
                     require(marker not in dex, f"Test code packaged in {name}: {marker.decode()}")
-                for code in (b"Landroid/media/AudioRecord;", b"Landroid/media/projection/MediaProjection;",
-                             b"Landroid/webkit/WebView;", b"Landroid/media/MediaRecorder;",
-                             b"Landroid/hardware/camera2/CameraManager;", b"Landroid/media/AudioPlaybackCaptureConfiguration;"):
+                for code in (b"Landroid/webkit/WebView;", b"Landroid/media/MediaRecorder;",
+                             b"Landroid/media/MediaMuxer;", b"Landroid/hardware/camera2/CameraManager;"):
                     require(code not in dex, f"Forbidden viewer API {code.decode()} in {name}")
     return runtimes
 

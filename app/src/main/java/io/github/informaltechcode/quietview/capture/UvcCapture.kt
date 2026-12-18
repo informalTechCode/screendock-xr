@@ -20,7 +20,7 @@ class UsbStreamException internal constructor(val error: Int, message: String) :
 
 internal const val USB_BANDWIDTH_ERROR = 28 // ENOSPC
 
-/** Valid only for this attachment. A reconnect must be selected again. */
+/** Valid only for this attachment. Android can assign a different address after reconnect. */
 internal val UsbDevice.connectionKey get() = "$deviceName/$vendorId/$productId"
 
 object UvcCapture {
@@ -152,6 +152,8 @@ class UvcSession internal constructor(
 
     @Volatile var failure: String? = null
         private set
+    @Volatile internal var failureCode: Int? = null
+        private set
 
     internal fun start() {
         var decoderStarted = false
@@ -259,7 +261,10 @@ class UvcSession internal constructor(
     private fun transport() {
         try {
             val result = NativeUsb.runVideo(nativeHandle, this)
-            if (result < 0 && !closed.get()) failure = captureError(-result).message
+            if (result < 0 && !closed.get()) {
+                failureCode = -result
+                failure = captureError(-result).message
+            }
         } catch (error: RuntimeException) {
             if (!closed.get()) failure = "The USB video stream stopped unexpectedly."
         } catch (error: OutOfMemoryError) {

@@ -150,9 +150,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         return (confirmed?.mode ?: GlassesDisplayMode.UNKNOWN).forSurface(width, height, confirmed?.stereoHeight)
     }
 
-    internal val auraInputSession get() = auraInput?.takeIf { it.available() }?.session
-    internal fun requestAuraInput(mode: GlassesDisplayMode, session: Int): Boolean =
-        auraInput?.takeIf { it.session == session }?.request(mode) == true
+    internal val selectedAuraInput get() = auraInput?.takeIf { it.available() }
     internal fun auraInputStatus(width: Int, height: Int): String? =
         auraInput?.describe(width, height, System.nanoTime())
     fun verticalFovDegrees(): Float? = profile?.verticalFov
@@ -296,7 +294,12 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
 
         private fun runAura() {
             val connection = AuraEthernet(app)
-            val input = AuraInputControl(id) {
+            val input = AuraInputControl(attached = {
+                val usb = manager
+                val present = usb?.deviceList?.values?.singleOrNull(::isAura)
+                active() && usb != null && present != null && present.deviceName == device.deviceName &&
+                    present.deviceId == device.deviceId && usb.hasPermission(present)
+            }) {
                 main.post { if (active()) onStatus(currentStatus) }
             }
             auraConnection.set(connection)

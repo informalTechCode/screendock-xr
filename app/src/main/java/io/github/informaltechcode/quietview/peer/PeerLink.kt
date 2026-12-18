@@ -67,7 +67,7 @@ internal class PeerLink(
         return try { activity.startActivity(intent); true } catch (_: android.content.ActivityNotFoundException) { false }
     }
 
-    fun poll() {
+    fun poll(onStatus: (JSONObject) -> Unit = {}) {
         // A companion can be installed while the current viewer remains in Home Space.
         if (!bound && SystemClock.elapsedRealtime() >= nextLookup) start()
         if (!connected || polling) return
@@ -80,6 +80,7 @@ internal class PeerLink(
                 status = next
                 changed()
             }
+            if (response != null) onStatus(response)
         }
     }
 

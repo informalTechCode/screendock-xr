@@ -2,19 +2,32 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Used only for the user-approved screen recording audio retry. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional on Android XR, requested when the wearer enables head direction for recenter. -->
+    <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <!-- XREAL Aura tracking opens two sockets on the glasses' local USB Ethernet network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <permission android:name="${applicationId}.PEER_ACCESS" android:protectionLevel="signature" />
     <uses-permission android:name="${peerPackage}.PEER_ACCESS" />
     <uses-permission android:name="${secondPeerPackage}.PEER_ACCESS" />
-    <queries>
+    <queries tools:node="replace">
         <package android:name="${peerPackage}" />
         <package android:name="${secondPeerPackage}" />
+        <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
+        <intent>
+            <action android:name="org.khronos.openxr.OpenXRRuntimeService" />
+        </intent>
     </queries>
     <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
     <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.software.xr.api.spatial" android:required="false" />
@@ -29,6 +42,9 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/ScreenDockXrTheme">
+        <uses-native-library android:name="libopenxr.google.so" android:required="false" />
+        <service android:name=".audio.AudioRecoveryService" android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" android:stopWithTask="true" />
         <service android:name=".peer.ViewerPeerService" android:exported="true"
             android:permission="${applicationId}.PEER_ACCESS" />
         <activity

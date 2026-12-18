@@ -254,35 +254,13 @@ internal object UvcDescriptors {
         }
     }
 
-    fun balanced(
-        modes: List<VideoMode>,
-        simultaneousInputs: Int,
-        severeThermalPressure: Boolean = false,
-        preferText: Boolean = false,
-    ): VideoMode? {
-        val candidates = modes.filter { it.format == VideoFormat.YUY2 }.ifEmpty { modes }
-        val highestAtThirty = candidates.filter { nominalCaptureRate(it.interval100ns) == 30 }
-            .minWithOrNull(compareByDescending<VideoMode> { it.width.toLong() * it.height }
-                .thenByDescending { it.width }.thenBy { abs(it.frameRate - 30) }
-                .thenBy { it.interfaceNumber }.thenBy { it.formatIndex }.thenBy { it.frameIndex })
-        if (highestAtThirty != null) return highestAtThirty
-
-        if (preferText && !severeThermalPressure) {
-            val textMode = candidates.asSequence()
-                .filter { it.width <= 1920 && it.height <= 1080 && it.frameRate <= 31 }
-                .maxWithOrNull(compareBy<VideoMode> { it.width * it.height }.thenBy { it.frameRate })
-            if (textMode != null) return textMode
-        }
-        val reduced = severeThermalPressure || simultaneousInputs >= 3
-        val maxWidth = if (reduced) 1280 else 1920
-        val maxHeight = if (reduced) 720 else 1080
-        return candidates.minWithOrNull(compareBy<VideoMode>(
-            { it.width > maxWidth || it.height > maxHeight },
-            { it.frameRate > 30.1 },
-            { abs(maxWidth.toLong() * maxHeight - it.width.toLong() * it.height) },
-            { abs(30.0 - it.frameRate) },
-        ))
-    }
+    fun automaticMode(modes: List<VideoMode>): VideoMode? =
+        modes.minWithOrNull(compareByDescending<VideoMode> { it.width.toLong() * it.height }
+            .thenBy { it.format != VideoFormat.YUY2 }
+            .thenBy { it.frameRate > 30.1 }
+            .thenBy { abs(it.frameRate - 30.0) }
+            .thenByDescending { it.width }
+            .thenBy { it.interfaceNumber }.thenBy { it.formatIndex }.thenBy { it.frameIndex })
 
     internal fun automaticBandwidthFallback(
         attempted: VideoMode,
@@ -297,7 +275,7 @@ internal object UvcDescriptors {
         val width = if (portrait) 1080 else 1920
         val height = if (portrait) 1920 else 1080
         val hd = modes.filter { it.width == width && it.height == height }
-        return balanced(hd.filter { it.format == attempted.format }.ifEmpty { hd }, simultaneousInputs = 1)
+        return automaticMode(hd.filter { it.format == attempted.format }.ifEmpty { hd })
     }
 
     private data class Control(val interfaceId: Int, val version: Int, val clockHz: Long, val streamCount: Int)

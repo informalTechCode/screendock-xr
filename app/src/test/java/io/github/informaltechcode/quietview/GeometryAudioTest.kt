@@ -48,6 +48,20 @@ class GeometryAudioTest {
         assertNull(Aspect.fitWindow(Size(.35f, .2f), 10f))
     }
 
+    @Test fun capturePanelFitsLandscapePortraitAndNativeSizeLimits() {
+        val saved = Size(1.25f, .78f)
+        val wide = Aspect.capturePanel(saved, 16f / 9f)
+        assertEquals(1.25f, wide.width, .00001f)
+        assertEquals(.703125f, wide.height, .00001f)
+        val tall = Aspect.capturePanel(saved, 9f / 16f)
+        assertEquals(.78f * 9f / 16f, tall.width, .00001f)
+        assertEquals(.78f, tall.height, .00001f)
+        val small = Aspect.capturePanel(Size(.2f, .2f), 4f)
+        assertEquals(.72f, small.width, .00001f)
+        assertEquals(.18f, small.height, .00001f)
+        assertEquals(Size(3f, .18f), Aspect.capturePanel(saved, 40f))
+    }
+
     @Test fun fivePlanesAreArrangedIndependently() {
         val initial = List(5, ::initialPlane)
         val row = arrange(initial, Arrangement.ROW)

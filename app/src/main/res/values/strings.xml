@@ -22,11 +22,14 @@
     <string name="help">Help</string>
     <string name="preview_controls_hint">Tap the picture to open Controls</string>
     <string name="mix_with_other_apps">Mix with other apps</string>
+    <string name="recenter_head_direction">Use head direction to recenter</string>
+    <string name="recenter_head_direction_description">When you recenter in Full Space, place the displays where you are looking. If head tracking is unavailable, use the system center.</string>
+    <string name="recenter_system_fallback">Head tracking is off. Recenter will use the system center.</string>
     <string name="picture_clarity">Picture clarity</string>
     <string name="capture_format_resolution">Capture format &amp; resolution</string>
     <string name="capture_format_yuy2_description">YUY2 is uncompressed. At the same resolution, it usually keeps text cleaner and needs less CPU for decoding. It uses more USB bandwidth, which can limit resolution or frame rate.</string>
     <string name="capture_format_mjpeg_description">MJPEG uses less USB bandwidth and can offer higher resolutions or frame rates. It needs JPEG decoding, and compression can soften small text.</string>
-    <string name="picture_clarity_description">Adjusts all feeds in this viewer. Shadow contrast darkens near-black tones.</string>
+    <string name="picture_clarity_description">Sharpness brings out soft edges in captured text and images. Shadow contrast darkens near-black tones. Both apply to all feeds in this viewer.</string>
     <string name="picture_sharpness">Sharpness</string>
     <string name="picture_shadow_contrast">Shadow contrast</string>
     <string name="help_audio_mix">Keep this viewer visible to hear your capture card alongside music or video from another app. Turn off Mix with other apps in Application settings if you want other media to interrupt the capture audio.</string>

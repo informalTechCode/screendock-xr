@@ -79,6 +79,10 @@ class ViewerInstrumentation : Instrumentation() {
     internal var recordingFixture = false
         private set
     private var auraAudioOutput = false
+    private var auraRetryCard: String? = null
+    private var auraRetryMode: String? = null
+    private var auraRetrySeconds: String? = null
+    private var headRecenter: String? = null
     private var testPrefix: String? = null
     private var peerCase: String? = null
 
@@ -88,6 +92,10 @@ class ViewerInstrumentation : Instrumentation() {
         exportUiFixture = arguments?.getString("export_ui_fixture") == "true"
         recordingFixture = arguments?.getString("recording_fixture") == "true"
         auraAudioOutput = arguments?.getString("auraAudioOutput") == "true"
+        auraRetryCard = arguments?.getString("auraRetryCard")
+        auraRetryMode = arguments?.getString("auraRetryMode")
+        auraRetrySeconds = arguments?.getString("auraRetrySeconds")
+        headRecenter = arguments?.getString("headRecenter")
         testPrefix = arguments?.getString("testPrefix")
         peerCase = arguments?.getString("peer_case")
         start()
@@ -96,7 +104,13 @@ class ViewerInstrumentation : Instrumentation() {
     override fun onStart() {
         val checks = mutableListOf<Pair<String, () -> Unit>>()
         val selectedCase = peerCase
-        if (auraAudioOutput) {
+        val retryCard = auraRetryCard
+        val recenterCase = headRecenter
+        if (recenterCase != null) {
+            checks.add("emulatorHeadRecenter-$recenterCase" to { checkHeadRecenter(recenterCase) })
+        } else if (retryCard != null) {
+            checks.add("physicalAuraCardRetry" to { checkPhysicalAuraCardRetry(retryCard, auraRetryMode, auraRetrySeconds) })
+        } else if (auraAudioOutput) {
             checks.add("physicalAuraAudioOutput" to ::checkPhysicalAuraAudioOutput)
         } else if (recordingFixture) {
             checks.add("systemCaptureOfSyntheticFeed" to {
@@ -108,18 +122,30 @@ class ViewerInstrumentation : Instrumentation() {
             })
         } else if (selectedCase == null) {
             checks.add("peerRestoreCancellation" to ::checkPeerRestoreCancellation)
+            checks.add("sharedRestoreDecision" to ::checkSharedRestoreDecision)
             checks.add("viewerLaunchAndFiveDisplayControls" to ::controller)
             checks.add("developerToolsAndHelp" to ::developerToolsAndHelp)
             checks.add("fiveTexturesAndStereo" to ::compositor)
             checks.add("capturePickerTracksAttachedCards" to ::capturePickerTracksAttachedCards)
+            if (Build.HARDWARE in setOf("ranchu", "goldfish") &&
+                !targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
+                checks.add("setupPreviewRechecksHotplug" to ::checkSetupHotplug)
+                checks.add("viewerStateRecovery" to ::checkViewerStateRecovery)
+            }
             checks.add("resumeSelectedCaptureAssignments" to ::resumeSelectedCaptureAssignments)
+            checks.add("captureDetachKeepsAssignment" to ::checkCaptureDetachKeepsAssignment)
             checks.add("savedDisplayLayoutUpgrade" to ::savedDisplayLayoutUpgrade)
             if (Build.HARDWARE in setOf("ranchu", "goldfish")) {
                 if (!targetContext.packageManager.hasSystemFeature("android.software.xr.api.spatial")) {
                     checks.add("systemCaptureOfSyntheticFeed" to ::checkScreenRecording)
                 }
                 checks.add("mixedPlaybackKeepsExternalAudioFocus" to ::checkMixedAudioFocus)
-                checks.add("glassesAudioRetryWithoutCapture" to ::glassesAudioRetryWithoutCapture)
+                checks.add("mediaOutputRecovery" to { checkMediaOutputRecovery() })
+                checks.add("stalledCardInputRequestsReopen" to ::checkStalledCardInput)
+                if (testPrefix == "scrcpyMediaRoute") {
+                    checks.add("scrcpyMediaRoute" to { checkMediaOutputRecovery(holdForScrcpy = true) })
+                }
+                checks.add("audioSourceHidesRecoveryActions" to ::audioSourceHidesRecoveryActions)
                 checks.add("glassesAudioRetryWaitsForReleasedCapture" to ::checkGlassesAudioRetryPause)
                 checks.add("glassesAudioRetryReplacesOutput" to ::checkGlassesAudioReplacement)
                 checks.add("inputPanelToneLifecycle" to ::inputPanelToneLifecycle)
@@ -160,7 +186,7 @@ class ViewerInstrumentation : Instrumentation() {
         })
     }
 
-    private fun glassesAudioRetryWithoutCapture() {
+    private fun audioSourceHidesRecoveryActions() {
         val activity = startActivitySync(Intent(targetContext, ViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             val audio = field(activity, "audio") as AudioPlayback
@@ -169,14 +195,12 @@ class ViewerInstrumentation : Instrumentation() {
             mainCall { check((field(field(activity, "chrome")!!, "audio") as Button).performClick()) }
             waitForIdleSync()
             mainCall {
-                val picker = actionWindow(activity, "Retry glasses audio")
-                val selected = views(picker).filterIsInstance<RadioButton>().single { it.isChecked }
-                val retry = checkNotNull(find(picker, "Retry glasses audio"))
-                check(audio.selected == null && retry.isEnabled && retry.performClick())
-                check(views(picker).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString() == "Select a display with playing USB audio first."
-                })
-                check(selected.isChecked && audio.selected == null && !audio.testTone.playing)
+                val picker = actionWindow(activity, "Muted")
+                check(views(picker).filterIsInstance<TextView>().any { it.isShown && it.text == "Audio source" })
+                check(views(picker).filterIsInstance<RadioButton>().any { it.isShown && it.isChecked })
+                check(find(picker, "Retry glasses audio") == null)
+                check(find(picker, "Try screen recording to restore audio") == null)
+                check(audio.selected == null && !audio.testTone.playing)
                 check(checkNotNull(find(picker, "Cancel")).performClick())
             }
         } finally {
@@ -415,8 +439,7 @@ class ViewerInstrumentation : Instrumentation() {
         val previousClarityLevels = clarityKeys.associateWith { preferences.all[it] as? Int }
         val mix = "Mix with other apps"
         val pictureClarity = "Picture clarity"
-        val clarity = "Favor text clarity in automatic video mode"
-        val advanced = listOf("Check input", "Capture statistics", clarity, "Allow a small audio alignment buffer")
+        val advanced = listOf("Check input", "Capture statistics", "Allow a small audio alignment buffer")
         fun tap(label: String) {
             await { WindowInspector.getGlobalWindowViews().any { it.isShown && find(it, label) != null } }
             mainCall {
@@ -482,16 +505,13 @@ class ViewerInstrumentation : Instrumentation() {
             check(editor.commit())
             activity = launch()
             openPictureClarity()
-            verifyClarity(false, 60, 60)
-            tap(pictureClarity)
-            verifyClarity(true, 60, 60)
+            verifyClarity(true, 50, 50)
             mainCall {
                 claritySliders().getValue("Sharpness").progress = 90
                 claritySliders().getValue("Shadow contrast").progress = 25
             }
             tap(pictureClarity)
             verifyClarity(false, 90, 25)
-            tap(pictureClarity)
             tap("Done")
             openSettings()
             verify(false)
@@ -512,22 +532,14 @@ class ViewerInstrumentation : Instrumentation() {
             tap("Application settings")
             tap("Developer tools")
             verify(true)
-            mainCall {
-                val inputs = field(activity, "inputs") as InputController
-                val toggle = find(actionWindow(activity, clarity), clarity) as CompoundButton
-                val initial = inputs.preferText
-                try {
-                    check(toggle.isChecked == initial)
-                    toggle.performClick()
-                    check(inputs.preferText != initial && toggle.isChecked == inputs.preferText)
-                } finally { toggle.isChecked = initial }
-            }
             tap("Capture statistics")
             tap("Done")
             runOnMainSync { activity.finish() }
             waitForIdleSync()
             activity = launch()
             openPictureClarity()
+            verifyClarity(false, 90, 25)
+            tap(pictureClarity)
             verifyClarity(true, 90, 25)
             tap("Done")
             openSettings()
@@ -671,7 +683,7 @@ class ViewerInstrumentation : Instrumentation() {
         }
     }
 
-    private fun actionWindow(activity: Activity, label: String): View =
+    internal fun actionWindow(activity: Activity, label: String): View =
         WindowInspector.getGlobalWindowViews().last { it.isShown && find(it, label) != null }.also {
             val params = it.layoutParams as WindowManager.LayoutParams
             checkCaptureProtection(activity, params.flags)
@@ -743,7 +755,9 @@ class ViewerInstrumentation : Instrumentation() {
                 mainPanel = (field(workspace, "session") as Session).scene.mainPanelEntity
                 workspace.preferHomeAspectRatio(16f / 9f)
                 check(abs((field(workspace, "homeAspectRatio") as Float) - 16f / 9f) < .001f)
-                workspace.preferHomeAspectRatio(null)
+                check(controller.slots.all { it.play == null })
+                @Suppress("UNCHECKED_CAST")
+                (field(controller, "changed") as () -> Unit)()
                 check((field(workspace, "homeAspectRatio") as Float) <= 0f)
                 workspace.toggle()
             }
@@ -1107,19 +1121,29 @@ class ViewerInstrumentation : Instrumentation() {
     }
 
     private fun checkPictureClarity(renderer: SceneRenderer, sources: Array<RenderSource>) {
-        fun shade(x: Int) = when {
-            x < 8 -> 0
-            x < 24 -> 12
-            x < 40 -> 96
-            else -> 160
+        fun shade(x: Int, y: Int): Int {
+            if (y < 16) return when {
+                x < 8 -> 0
+                x < 24 -> 12
+                x < 40 -> 96
+                else -> 160
+            }
+            // Two H glyphs with softened stems, one dark on light and one light on dark.
+            val column = x % 32
+            val distance = minOf(abs(column - 8), abs(column - 22))
+            val level = if (y in 23..24 && column in 8..22) 0 else ((distance - 1) * 85).coerceIn(0, 255)
+            return if (x < 32) level else 255 - level
         }
 
         val image = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
         val packed = ByteBuffer.allocateDirect(64 * 32 * 2)
-        fun limited(x: Int) = (16 + (shade(x) * 219 + 127) / 255).toByte()
+        fun limited(x: Int, y: Int) = (16 + (shade(x, y) * 219 + 127) / 255).toByte()
         for (y in 0 until 32) {
-            for (x in 0 until 64 step 2) packed.put(limited(x)).put(128.toByte()).put(limited(x + 1)).put(128.toByte())
-            for (x in 0 until 64) image.setPixel(x, y, Color.rgb(shade(x), shade(x), shade(x)))
+            for (x in 0 until 64 step 2) packed.put(limited(x, y)).put(128.toByte()).put(limited(x + 1, y)).put(128.toByte())
+            for (x in 0 until 64) {
+                val value = shade(x, y)
+                image.setPixel(x, y, Color.rgb(value, value, value))
+            }
         }
         packed.flip()
         try {
@@ -1136,14 +1160,17 @@ class ViewerInstrumentation : Instrumentation() {
                     }
                 }
                 val scene = RenderScene(listOf(Plane(0)))
+                fun draw(clarity: PictureClarity?, scale: Int = 1) {
+                    check(renderer.ready() && renderer.draw(scene.copy(pictureClarity = clarity), 64 * scale, 32 * scale, CameraView()))
+                }
                 fun read(clarity: PictureClarity?): List<Int> {
-                    check(renderer.ready() && renderer.draw(scene.copy(pictureClarity = clarity), 64, 32, CameraView()))
-                    return listOf(3, 15, 32, 39, 40).map { Color.red(pixel(it to 16)) }
+                    draw(clarity)
+                    return listOf(3, 15, 32, 39, 40).map { Color.red(pixel(it to 24)) }
                 }
                 val before = read(null)
                 val after = read(PictureClarity())
                 check(after[0] == 0 && after[1] in 1 until before[1] && after[2] == before[2] &&
-                    before[3] - after[3] in 8..13 && after[4] - before[4] in 8..13) {
+                    before[3] - after[3] in 7..9 && after[4] - before[4] in 7..9) {
                     "Unexpected picture clarity response for packed=$usePacked: $before → $after"
                 }
                 val edges = read(PictureClarity(sharpness = 100, shadowContrast = 0))
@@ -1154,6 +1181,25 @@ class ViewerInstrumentation : Instrumentation() {
                 check(shadows[0] == 0 && shadows[1] in 1 until after[1] && shadows.drop(2) == before.drop(2))
                 check(read(PictureClarity(sharpness = 0, shadowContrast = 0)) == before)
                 check(read(null) == before)
+
+                for (scale in 1..2) {
+                    fun stemContrast(sharpness: Int): List<Int> {
+                        draw(PictureClarity(sharpness = sharpness, shadowContrast = 0), scale)
+                        return listOf(0, 32).map { start ->
+                            val outside = Color.red(pixel((start + 5) * scale to 12 * scale))
+                            val inside = Color.red(pixel((start + 7) * scale - 1 to 12 * scale))
+                            if (start == 0) outside - inside else inside - outside
+                        }
+                    }
+                    val zero = stemContrast(0)
+                    val normal = stemContrast(50)
+                    val maximum = stemContrast(100)
+                    val measurement = "Soft text edge contrast for packed=$usePacked at ${scale}x: $zero → $normal → $maximum"
+                    android.util.Log.i("PictureClarityTest", measurement)
+                    for (index in zero.indices) {
+                        check(zero[index] > 0 && normal[index] - zero[index] >= 6 && maximum[index] - normal[index] >= 6) { measurement }
+                    }
+                }
             }
         } finally {
             image.recycle()

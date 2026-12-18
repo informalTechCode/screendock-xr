@@ -269,13 +269,16 @@ Java_io_github_informaltechcode_quietview_capture_NativeUsb_runVideo(JNIEnv* env
     if (__atomic_load_n(&stream->stop, __ATOMIC_ACQUIRE)) return 0;
 
     const bool iso = stream->transfer_type == kIsochronous;
-    int status = usb_start(pipe, stream->endpoint, stream->packet_bytes, iso ? 8 : 0, iso ? 8 : 4);
+    const int prepared = usb_prepare(pipe, stream->endpoint, stream->packet_bytes, iso ? 8 : 0, iso ? 8 : 4);
+    if (prepared < 0) return prepared;
     int64_t last_completion = monotonic_nanos();
     stream->last_delivery = last_completion;
     int error_streak = 0;
-    while (status == 0 && !__atomic_load_n(&stream->stop, __ATOMIC_ACQUIRE)) {
+    while (!__atomic_load_n(&stream->stop, __ATOMIC_ACQUIRE)) {
+        const int scheduled = usb_replenish(pipe);
+        if (scheduled < 0) return scheduled;
         UsbRequest* request = nullptr;
-        const int ready = usb_reap(pipe, &request, 50);
+        const int ready = usb_reap(pipe, &request, scheduled > 0 ? kPressurePollMillis : 50);
         const int64_t now = monotonic_nanos();
         if (ready < 0) return ready;
         if (now - stream->last_delivery > 5000000000LL) return -ETIMEDOUT;
@@ -288,7 +291,11 @@ Java_io_github_informaltechcode_quietview_capture_NativeUsb_runVideo(JNIEnv* env
         if (urb->status != 0 || (!iso && (urb->actual_length < 0 || urb->actual_length > pipe->request_bytes))) {
             __atomic_add_fetch(&stream->transport_errors, 1, __ATOMIC_RELAXED);
             stream->invalid = true;
-            if (++error_streak >= 8) return urb->status ? urb->status : -EPROTO;
+            if (urb->status == -EAGAIN || urb->status == -EINTR) {
+                error_streak = 0;
+            } else if (++error_streak >= 8) {
+                return urb->status ? urb->status : -EPROTO;
+            }
         } else if (iso) {
             error_streak = 0;
             for (int index = 0; index < pipe->packets_per_request; ++index) {
@@ -307,9 +314,8 @@ Java_io_github_informaltechcode_quietview_capture_NativeUsb_runVideo(JNIEnv* env
             process_packet(stream, env, callback, receive, frame, request->data, urb->actual_length, now);
             if (env->ExceptionCheck()) return -EFAULT;
         }
-        if (!__atomic_load_n(&stream->stop, __ATOMIC_ACQUIRE)) status = usb_submit(pipe, request);
     }
-    return status;
+    return 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
