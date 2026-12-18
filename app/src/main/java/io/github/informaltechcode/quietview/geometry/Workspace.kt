@@ -48,6 +48,16 @@ object Aspect {
         if (fit.width !in minSize..maxSize || fit.height !in minSize..maxSize) return null
         return if (abs(fit.width - size.width) < .001f && abs(fit.height - size.height) < .001f) size else fit
     }
+
+    /** Trim the panel to the visible picture, enlarging only when a native handle would be too small. */
+    fun capturePanel(size: Size, ratio: Float): Size {
+        if (!ratio.isFinite() || ratio <= 0f) return size
+        val supported = ratio.coerceIn(MIN_PANEL_SIZE / MAX_PANEL_SIZE, MAX_PANEL_SIZE / MIN_PANEL_SIZE)
+        val fit = contain(size, supported)
+        val scale = maxOf(1f, MIN_PANEL_SIZE / minOf(fit.width, fit.height))
+        return Size((fit.width * scale).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE),
+            (fit.height * scale).coerceIn(MIN_PANEL_SIZE, MAX_PANEL_SIZE))
+    }
 }
 
 enum class PictureFraming {
@@ -55,6 +65,16 @@ enum class PictureFraming {
 
     companion object {
         fun fromStored(value: String?): PictureFraming = entries.firstOrNull { it.name == value } ?: FULL
+    }
+}
+
+enum class PictureRotation(val clockwiseDegrees: Int) {
+    NONE(0), RIGHT(90), HALF_TURN(180), LEFT(270);
+
+    fun orient(ratio: Float): Float = if (clockwiseDegrees % 180 == 0) ratio else 1f / ratio
+
+    companion object {
+        fun fromStored(value: Int): PictureRotation = entries.firstOrNull { it.clockwiseDegrees == value } ?: NONE
     }
 }
 
@@ -69,7 +89,10 @@ data class Plane(
     val brightness: Int = 100,
     val label: String = "",
     val framing: PictureFraming = PictureFraming.FULL,
+    val pictureRotation: PictureRotation = PictureRotation.NONE,
 ) {
+    fun pictureRatio(sourceRatio: Float): Float = Aspect.displayRatio(pictureRotation.orient(sourceRatio), framing)
+
     fun enlargedInPlace(): Plane {
         val scale = min(1.5f, MAX_PANEL_SIZE / maxOf(size.width, size.height))
         return copy(size = Size(size.width * scale, size.height * scale))

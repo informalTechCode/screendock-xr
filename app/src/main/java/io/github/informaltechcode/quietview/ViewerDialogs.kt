@@ -4,9 +4,12 @@ package io.github.informaltechcode.quietview
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
@@ -295,7 +298,8 @@ internal class ViewerDialogs(
         parent.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = style.dp(12) })
     }
 
-    fun picker(title: String, choices: List<String>, selected: Int? = null, choose: (Int) -> Unit): AlertDialog {
+    fun picker(title: String, choices: List<String>, selected: Int? = null, footer: View? = null,
+        choose: (Int) -> Unit): AlertDialog {
         val quick = isQuickSettings()
         lateinit var dialog: AlertDialog
         fun select(index: Int) {
@@ -305,11 +309,12 @@ internal class ViewerDialogs(
         val list = ListView(context).apply {
             if (quick) {
                 setPadding(0, 0, 0, style.dp(8))
-                itemsCanFocus = true // The quick header includes the close button.
             } else setPadding(style.dp(12), style.dp(6), style.dp(12), style.dp(10))
+            itemsCanFocus = quick || footer != null
             clipToPadding = false
             divider = ColorDrawable(style.outline)
             dividerHeight = style.dp(1)
+            if (footer != null) addFooterView(footer, null, false)
             adapter = object : BaseAdapter() {
                 override fun getCount() = choices.size
                 override fun getItem(position: Int) = choices[position]
@@ -353,31 +358,68 @@ internal class ViewerDialogs(
     }
 
     fun brightnessSlider(content: LinearLayout, title: String, initial: Int, change: (Int) -> Unit) {
+        val slider = percentageSlider(content, title, initial, minimum = 10, showTitle = false, change = change)
+        action(content, "Reset to 100%") { slider.progress = 100 }
+    }
+
+    fun percentageSlider(
+        content: LinearLayout, title: String, initial: Int, minimum: Int = 0, showTitle: Boolean = true,
+        large: Boolean = false, change: (Int) -> Unit,
+    ): SeekBar {
         val quick = isQuickSettings()
+        fun valueText(value: Int) = if (showTitle) "$title · $value%" else "$value%"
         val label = TextView(context).apply {
             if (quick) {
                 textSize = 24f
+                setTextColor(style.ink)
+            } else if (large) {
+                textSize = 16f
                 setTextColor(style.ink)
             }
         }
         content.addView(label)
         val slider = SeekBar(context).apply {
             contentDescription = title
-            min = 10
+            min = minimum
             max = 100
             progress = initial
+            if (large) enlargeSlider()
         }
-        label.text = "${slider.progress}%"
-        content.addView(slider, MATCH_PARENT, if (quick) style.dp(72) else WRAP_CONTENT)
+        label.text = valueText(slider.progress)
+        content.addView(slider, MATCH_PARENT, when {
+            large -> style.dp(88)
+            quick -> style.dp(72)
+            else -> WRAP_CONTENT
+        })
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(bar: SeekBar) = Unit
             override fun onStopTrackingTouch(bar: SeekBar) = Unit
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                label.text = "$value%"
+                label.text = valueText(value)
                 change(value)
             }
         })
-        action(content, "Reset to 100%") { slider.progress = 100 }
+        return slider
+    }
+
+    private fun SeekBar.enlargeSlider() {
+        val activeTint = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(style.muted, style.accent),
+        )
+        progressDrawable = LayerDrawable(arrayOf(
+            style.shape(style.outline, 5),
+            ClipDrawable(style.shape(style.accent, 5), Gravity.START, ClipDrawable.HORIZONTAL),
+        )).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+            for (layer in 0..1) {
+                setLayerHeight(layer, style.dp(10))
+                setLayerGravity(layer, Gravity.FILL_HORIZONTAL or Gravity.CENTER_VERTICAL)
+            }
+        }
+        progressTintList = activeTint
+        thumb = style.shape(style.accent, 16).apply { setSize(style.dp(32), style.dp(32)) }
+        thumbTintList = activeTint
     }
 
     fun message(title: String, message: String, continueAction: (() -> Unit)? = null) {

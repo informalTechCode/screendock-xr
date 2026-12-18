@@ -66,13 +66,16 @@ enum class GlassesDisplayMode {
     UNKNOWN, MONO, SIDE_BY_SIDE;
 
     /** A wide raster alone cannot establish stereo. Null means wait for a matching mode. */
-    internal fun forSurface(width: Int, height: Int): GlassesDisplayMode? {
+    internal fun forSurface(width: Int, height: Int, stereoHeight: Int? = null): GlassesDisplayMode? {
         if (width <= 0 || height <= 0) return null
         val aspect = width.toFloat() / height
         return when (this) {
             MONO -> MONO
             UNKNOWN -> MONO.takeIf { aspect < 2.8f }
-            SIDE_BY_SIDE -> SIDE_BY_SIDE.takeIf { width >= 2560 && width % 2 == 0 && aspect in 3.4f..3.8f }
+            SIDE_BY_SIDE -> SIDE_BY_SIDE.takeIf {
+                if (stereoHeight != null) width == 3840 && height == stereoHeight
+                else width >= 2560 && width % 2 == 0 && aspect in 3.4f..3.8f
+            }
         }
     }
 }

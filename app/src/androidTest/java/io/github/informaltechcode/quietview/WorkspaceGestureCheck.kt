@@ -18,7 +18,9 @@ import androidx.xr.runtime.math.Quaternion
 import androidx.xr.runtime.math.Ray
 import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.EntityMoveListener
+import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.PanelEntity
+import androidx.xr.scenecore.ResizableComponent
 import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
 import io.github.informaltechcode.quietview.capture.InputController
@@ -26,12 +28,14 @@ import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.capture.VideoMode
 import io.github.informaltechcode.quietview.geometry.LayoutStore
 import io.github.informaltechcode.quietview.geometry.PictureFraming
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.workspace.AuraWorkspace
 import kotlin.math.abs
 
 internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activity, workspace: AuraWorkspace, inputs: InputController) {
     val store = field(activity, "layout") as LayoutStore
+    val previousMatchCapture = store.matchFullSpaceCapture
     val first = store[0]
     val second = store[1]
     val choices = inputs.slots[1].choices
@@ -141,7 +145,7 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
             check(abs(actual - expected) < .035f) { "Display ${index + 1} expected ${expected}m Quick Settings, got ${actual}m" }
             val metrics = menu.resources.displayMetrics
             val minText = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f, metrics)
-            for (label in listOf("Brightness", "Aspect ratio", "Resolution")) {
+            for (label in listOf("Brightness", "Aspect ratio", "Rotate picture", "Capture format & resolution")) {
                 val button = checkNotNull(find(menu, label))
                 check(button.textSize >= minText - 1f && button.height >= 68f * metrics.density - 1f) {
                     "$label was ${button.textSize}px type in a ${button.height}px row"
@@ -156,6 +160,22 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
     try {
         runOnMainSync {
             dialogs.dismissCurrent()
+            store.matchFullSpaceCapture = true
+            val historical = first.copy(size = Size(1.25f, .78f), framing = PictureFraming.FULL, pictureRotation = PictureRotation.NONE)
+            store.update(historical)
+            redraw()
+            val fitted = entity(0)
+            val move = fitted.getComponentsOfType(MovableComponent::class.java).single()
+            val resize = fitted.getComponentsOfType(ResizableComponent::class.java).single()
+            // The fixture sends 16:9. Its historical 1.25-by-.78 m panel would have black bars.
+            check(abs(fitted.size.height - .703125f) < .004f && abs(fitted.size.width - 1.25f) < .004f)
+            check(abs(move.size.height - fitted.size.height) < .004f &&
+                abs(resize.affordanceSize.width - fitted.size.width) < .004f && resize.isFixedAspectRatioEnabled)
+            check(store[0] == historical)
+            store.update(historical.copy(pictureRotation = PictureRotation.RIGHT))
+            redraw()
+            check(abs(fitted.size.width - .78f * 9f / 16f) < .004f && abs(fitted.size.height - .78f) < .004f)
+            check(abs(move.size.width - fitted.size.width) < .004f && abs(resize.affordanceSize.height - fitted.size.height) < .004f)
             store.update(first.copy(size = Size(.8f, .45f)))
             store.update(second.copy(size = Size(1.6f, .9f), brightness = 87, framing = PictureFraming.FULL))
             inputs.slots[1].choices = listOf(mode, mode.copy(interval100ns = 166_833),
@@ -194,13 +214,13 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
             tap(1, x = .27f, y = .38f)
             check(current() == null) { "Single tap opened settings before a double tap could finish" }
         }
-        await { hasTitle("Display 2") && current()?.let { find(it, "Picture framing") } != null }
+        await { hasTitle("Display settings") && current()?.let { find(it, "Picture framing") } != null }
         runOnMainSync {
             check(field(activity, "selected") == 1)
             checkAnchor(1, .27f, .38f)
             check(abs(controller.getScale(Space.ACTIVITY) - parkedScale) < .005f)
         }
-        click("Cancel")
+        click("Done")
         awaitRestored()
 
         doubleTap(0)
@@ -247,19 +267,22 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
         runOnMainSync { check(store[1].framing == PictureFraming.TALL_PHONE && store[0].framing == first.framing) }
         awaitRestored()
         val portraitMenu = quick(1, .31f, .78f)
-        click("Resolution")
-        val resolution = "1280 × 720 · 30 / 60 fps"
-        await { hasTitle("Video mode") && current()?.let { find(it, resolution) } != null }
+        click("Capture format & resolution")
+        await { hasTitle("Capture format & resolution") && current()?.let { find(it, "MJPEG") } != null }
         checkSubmenuWidth(portraitMenu)
         runOnMainSync {
             val menu = checkNotNull(current())
             check(views(menu).filterIsInstance<android.widget.RadioButton>().count() == 2)
+            check(find(menu, "Automatic") != null && find(menu, "YUY2") == null)
         }
+        click("MJPEG")
+        val resolution = "1280 × 720 · 16:9"
+        await { hasTitle("MJPEG resolution") && current()?.let { find(it, resolution) } != null }
         click(resolution)
-        await { hasTitle("1280 × 720") && current()?.let { find(it, "60 fps") } != null }
+        await { hasTitle("MJPEG · $resolution") && current()?.let { find(it, "59.94 fps") } != null }
         checkSubmenuWidth(portraitMenu)
         runOnMainSync { checkAnchor(1, .31f, .78f) }
-        click("60 fps")
+        click("59.94 fps")
         awaitRestored()
         quick(1, .5f, .5f, accessibility = true)
         // Replace an open menu on another feed. Its pending dismissal must preserve the new anchor.
@@ -283,18 +306,19 @@ internal fun ViewerInstrumentation.checkWorkspacePanelGestures(activity: Activit
         quick(0, .5f, .5f, accessibility = true)
         quick(1, .5f, .5f, accessibility = true)
         runOnMainSync { check(view(0).performClick()) }
-        await { hasTitle("Display 1") }
+        await { hasTitle("Display settings") }
         runOnMainSync {
             checkAnchor(0, .5f, .5f)
             check(abs(controller.getScale(Space.ACTIVITY) - parkedScale) < .005f) {
                 "Single-click display settings retained Quick Settings scale"
             }
         }
-        click("Cancel")
+        click("Done")
         awaitRestored()
     } finally {
         runOnMainSync {
             dialogs.dismissCurrent()
+            store.matchFullSpaceCapture = previousMatchCapture
             store.update(first)
             store.update(second)
             inputs.slots[1].choices = choices

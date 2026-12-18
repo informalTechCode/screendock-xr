@@ -26,6 +26,17 @@ class InputDiagnosticsTest {
         assertEquals(ModePreference.from(smaller), ModePreference.from(smaller.copy(frameIndex = 6)))
     }
 
+    @Test fun savedModeResolvesTheSelectedAspectAndLegacyModeUsesTheFirstMatch() {
+        val square = mode(720, 480, 30, 800_000)
+        val wide = square.copy(pixelAspect = 32f / 27f, formatIndex = 2)
+        val choices = listOf(square, wide)
+        assertEquals(wide, choices.firstOrNull(ModePreference.from(wide)::matches))
+        assertTrue(ModePreference.from(wide).matches(wide.copy(formatIndex = 3, frameIndex = 2)))
+        val legacy = ModePreference(square.format, square.width, square.height, square.interval100ns)
+        assertEquals(square, choices.firstOrNull(legacy::matches))
+        assertEquals(wide, choices.reversed().firstOrNull(legacy::matches))
+    }
+
     @Test fun ratesUseElapsedTimeAndResetForNewSourcesAndCounters() {
         val meter = FrameRateMeter()
         assertNull(meter.update(3, 100, 20, 16))

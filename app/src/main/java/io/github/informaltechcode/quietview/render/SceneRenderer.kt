@@ -22,6 +22,7 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
     private val kindLocation = glGetUniformLocation(program, "kind")
     private val brightnessLocation = glGetUniformLocation(program, "brightness")
     private val workspaceBrightnessLocation = glGetUniformLocation(program, "workspaceBrightness")
+    private val clarityLocation = glGetUniformLocation(program, "pictureClarity")
     private val handlesLocation = glGetUniformLocation(program, "handles")
     private val dimensionsLocation = glGetUniformLocation(program, "dimensions")
     private val rangeLocation = glGetUniformLocation(program, "fullRange")
@@ -129,6 +130,8 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
 
         glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT)
         glUniform1f(workspaceBrightnessLocation, scene.brightness.coerceIn(10, 100) / 100f)
+        val clarity = scene.pictureClarity
+        glUniform2f(clarityLocation, (clarity?.sharpness ?: 0) / 100f, (clarity?.shadowContrast ?: 0) / 100f)
         if (camera.blank) {
             pointer?.hits = PointerHits()
             fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
@@ -276,7 +279,7 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
             val row = index / columns
             val cellHeight = (row + 1) * height / rows - row * height / rows
             val plane = planes[index]
-            val aspect = Aspect.displayRatio(feeds[plane.slot].aspect, plane.framing).toDouble()
+            val aspect = plane.pictureRatio(feeds[plane.slot].aspect).toDouble()
             val pictureWidth = min(cellWidth, cellHeight * aspect)
             area += pictureWidth * (pictureWidth / aspect)
         }
@@ -327,14 +330,14 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
 
     private fun picture(plane: Plane, aspect: Float, matrix: FloatArray) {
         val t = feeds[plane.slot]
-        val displayRatio = Aspect.displayRatio(t.aspect, plane.framing)
+        val displayRatio = plane.pictureRatio(t.aspect)
         glBindTexture(GL_TEXTURE_2D, textures[plane.slot])
         glUniform1f(brightnessLocation, plane.brightness.coerceIn(10, 100) / 100f)
         glUniformMatrix4fv(matrixLocation, 1, false, matrix, 0)
         glUniform2f(fitLocation, min(1f, displayRatio / aspect), min(1f, aspect / displayRatio))
-        glUniform1f(cropWidthLocation, displayRatio / t.aspect)
+        glUniform1f(cropWidthLocation, displayRatio / plane.pictureRotation.orient(t.aspect))
         glUniform1i(kindLocation, if (t.valid) t.kind else 0)
-        glUniform1i(rotationLocation, t.rotation)
+        glUniform1i(rotationLocation, (t.rotation + plane.pictureRotation.clockwiseDegrees / 90) % 4)
         glUniform2i(dimensionsLocation, t.width, t.height)
         glUniform1i(rangeLocation, if (t.fullRange) 1 else 0)
         glUniform1i(matrix709Location, if (t.bt709) 1 else 0)
@@ -425,10 +428,36 @@ uniform bool fullRange;
 uniform bool bt709;
 uniform float brightness;
 uniform float workspaceBrightness;
+uniform vec2 pictureClarity;
 uniform int handles;
 uniform vec4 moveTab;
 uniform vec4 resizeTab;
 out vec4 color;
+
+const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
+
+float packedLuma(vec4 pair, int x) {
+    return (x % 2 == 0) ? pair.r : pair.b;
+}
+
+float lumaAt(ivec2 point) {
+    point = clamp(point, ivec2(0), dimensions - 1);
+    return packedLuma(texelFetch(pixels, ivec2(point.x / 2, point.y), 0), point.x);
+}
+
+vec3 enhancePicture(vec3 rgb, float detail) {
+    // Ignore low-contrast noise and cap the sharpening correction to limit halos.
+    float extraStrength = max(pictureClarity.x - 0.60, 0.0);
+    float gain = 1.25 * pictureClarity.x + 1.5 * extraStrength;
+    float limit = 0.11 * pictureClarity.x + 0.05 * extraStrength;
+    float sharpen = sign(detail) * min(max(abs(detail) - 0.012, 0.0) * gain, limit);
+    vec3 sharpened = clamp(rgb + sharpen, 0.0, 1.0);
+    // Smoothly dim near-black tones without shifting the black point.
+    float shadowWeight = 1.0 - smoothstep(0.0, 0.12, dot(rgb, luminance));
+    float shadowGain = 1.0 - 0.75 * pictureClarity.y * shadowWeight;
+    return sharpened * shadowGain;
+}
+
 void main() {
     if (kind >= 3) {
         float r = length(uv);
@@ -470,23 +499,50 @@ void main() {
     if (rotation == 2) p = 1.0 - p;
     if (rotation == 3) p = vec2(1.0 - p.y, p.x);
     if (kind == 1) {
-        color = vec4(texture(pixels, p).rgb * brightness * workspaceBrightness, 1.0);
+        vec3 rgb = texture(pixels, p).rgb;
+        float detail = 0.0;
+        if (pictureClarity.x > 0.0) {
+            // Reach past the linear gray ramp along an antialiased text stroke.
+            // RGB textures have linear filtering, including between the first and second neighbors.
+            vec2 radius = 1.5 / vec2(dimensions);
+            vec2 dx = vec2(radius.x, 0.0);
+            vec2 dy = vec2(0.0, radius.y);
+            vec3 neighbors = texture(pixels, p - dx).rgb + texture(pixels, p + dx).rgb
+                           + texture(pixels, p - dy).rgb + texture(pixels, p + dy).rgb;
+            detail = dot(rgb - 0.25 * neighbors, luminance);
+        }
+        if (any(greaterThan(pictureClarity, vec2(0.0)))) rgb = enhancePicture(rgb, detail);
+        color = vec4(rgb * brightness * workspaceBrightness, 1.0);
         return;
     }
     ivec2 sampleAt = clamp(ivec2(p * vec2(dimensions)), ivec2(0), dimensions - 1);
     vec4 pair = texelFetch(pixels, ivec2(sampleAt.x / 2, sampleAt.y), 0);
-    float y = (sampleAt.x % 2 == 0) ? pair.r : pair.b;
+    float y = packedLuma(pair, sampleAt.x);
+    float detail = 0.0;
+    if (pictureClarity.x > 0.0) {
+        ivec2 dx = ivec2(1, 0);
+        ivec2 dy = ivec2(0, 1);
+        // Packed YUY2 needs explicit interpolation between the one- and two-pixel luma samples.
+        float nearSum = lumaAt(sampleAt - dx) + lumaAt(sampleAt + dx)
+                      + lumaAt(sampleAt - dy) + lumaAt(sampleAt + dy);
+        float farSum = lumaAt(sampleAt - 2 * dx) + lumaAt(sampleAt + 2 * dx)
+                     + lumaAt(sampleAt - 2 * dy) + lumaAt(sampleAt + 2 * dy);
+        detail = y - 0.125 * (nearSum + farSum);
+    }
     float u = pair.g - 128.0 / 255.0;
     float v = pair.a - 128.0 / 255.0;
     if (!fullRange) {
         y = (y - 16.0 / 255.0) * 255.0 / 219.0;
+        detail *= 255.0 / 219.0;
         u *= 255.0 / 224.0;
         v *= 255.0 / 224.0;
     }
     vec3 rgb;
     if (bt709) rgb = vec3(y + 1.5748 * v, y - 0.187324 * u - 0.468124 * v, y + 1.8556 * u);
     else rgb = vec3(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u);
-    color = vec4(clamp(rgb, 0.0, 1.0) * brightness * workspaceBrightness, 1.0);
+    rgb = clamp(rgb, 0.0, 1.0);
+    if (any(greaterThan(pictureClarity, vec2(0.0)))) rgb = enhancePicture(rgb, detail);
+    color = vec4(rgb * brightness * workspaceBrightness, 1.0);
 }
 """
 

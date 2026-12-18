@@ -18,7 +18,9 @@ enum class UsbSpeed { UNKNOWN, LOW, FULL, HIGH, WIRELESS, SUPER, SUPER_PLUS }
 
 class UsbStreamException internal constructor(val error: Int, message: String) : IOException(message)
 
-/** Valid only for this attachment. A reconnect must be selected again. */
+internal const val USB_BANDWIDTH_ERROR = 28 // ENOSPC
+
+/** Valid only for this attachment. Android can assign a different address after reconnect. */
 internal val UsbDevice.connectionKey get() = "$deviceName/$vendorId/$productId"
 
 object UvcCapture {
@@ -150,6 +152,8 @@ class UvcSession internal constructor(
 
     @Volatile var failure: String? = null
         private set
+    @Volatile internal var failureCode: Int? = null
+        private set
 
     internal fun start() {
         var decoderStarted = false
@@ -257,7 +261,10 @@ class UvcSession internal constructor(
     private fun transport() {
         try {
             val result = NativeUsb.runVideo(nativeHandle, this)
-            if (result < 0 && !closed.get()) failure = captureError(-result).message
+            if (result < 0 && !closed.get()) {
+                failureCode = -result
+                failure = captureError(-result).message
+            }
         } catch (error: RuntimeException) {
             if (!closed.get()) failure = "The USB video stream stopped unexpectedly."
         } catch (error: OutOfMemoryError) {
@@ -458,7 +465,7 @@ internal fun captureError(error: Int): UsbStreamException = UsbStreamException(e
     12 -> "The video buffer budget is full. Choose a smaller video mode."
     16 -> "The capture interface is busy. Another app or Android may own it."
     19, 108 -> "The capture device was disconnected."
-    28 -> "There is insufficient USB transfer bandwidth for this mode."
+    USB_BANDWIDTH_ERROR -> "There is insufficient USB transfer bandwidth for this mode."
     32 -> "The card stalled the selected video endpoint."
     71 -> "The card returned a USB video protocol error."
     34 -> "The capture card returned a different mode. Choose another advertised mode."

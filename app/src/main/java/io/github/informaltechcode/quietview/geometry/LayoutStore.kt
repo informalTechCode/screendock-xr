@@ -9,6 +9,11 @@ class LayoutStore(context: Context) {
     private var current = List(INPUT_LIMIT, ::load)
     private var mask = settings.getInt("displayMask", 3) and ((1 shl INPUT_LIMIT) - 1)
     val visible get() = current.filter { mask and (1 shl it.slot) != 0 }
+    var matchFullSpaceCapture = settings.getBoolean("matchFullSpaceCapture", true)
+        set(value) {
+            field = value
+            settings.edit().putBoolean("matchFullSpaceCapture", value).apply()
+        }
     var fitHomeWindow = settings.getBoolean("fitHomeWindow", true)
         set(value) {
             field = value
@@ -65,6 +70,7 @@ class LayoutStore(context: Context) {
             .putInt("brightness${plane.slot}", plane.brightness)
             .putString("label${plane.slot}", plane.label)
             .putString("framing${plane.slot}", plane.framing.name)
+            .putInt("pictureRotation${plane.slot}", plane.pictureRotation.clockwiseDegrees)
     }
 
     fun arrange(arrangement: Arrangement) = arrange(visible, arrangement).forEach(::update)
@@ -76,6 +82,7 @@ class LayoutStore(context: Context) {
         val (x, y, depth, yaw, width) = fields.filterNotNull()
         return Plane(slot, x, y, depth, yaw, Size(width, fields[5]!!), fields[6] == 1f,
             settings.getInt("brightness$slot", 100), settings.getString("label$slot", "").orEmpty(),
-            PictureFraming.fromStored(settings.getString("framing$slot", null))).bounded()
+            PictureFraming.fromStored(settings.getString("framing$slot", null)),
+            PictureRotation.fromStored(settings.getInt("pictureRotation$slot", 0))).bounded()
     }
 }

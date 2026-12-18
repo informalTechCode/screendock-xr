@@ -47,7 +47,7 @@ internal fun ViewerInstrumentation.inputPanelToneLifecycle() {
     try {
         repeat(2) { attempt ->
             tap("Controls")
-            tap("Settings")
+            tap("Application settings")
             onUi {
                 val toggle = WindowInspector.getGlobalWindowViews().asReversed().filter { it.isShown }
                     .firstNotNullOf { find(it, "Developer tools") } as CompoundButton

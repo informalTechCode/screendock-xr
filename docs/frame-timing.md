@@ -20,6 +20,6 @@ The renderer declines a new draw while the previous GPU fence is unsignalled. A 
 
 ## Interpret counters
 
-Select the display in **Controls**, open **Settings**, turn on **Developer tools** and choose **Capture statistics**. The UI shows complete and decoded frames, transport errors, stale drops, clock confidence and estimated drift. Internal capture statistics also distinguish incomplete frames, rejected payloads, decode failures and clock uncertainty. The difference between complete and decoded counts can include work still in progress. USB frame identifiers do not provide an upstream frame-drop count.
+Select the display in **Controls**, open **Application settings**, turn on **Developer tools** and choose **Capture statistics**. The UI shows complete and decoded frames, transport errors, stale drops, clock confidence and estimated drift. Internal capture statistics also distinguish incomplete frames, rejected payloads, decode failures and clock uncertainty. The difference between complete and decoded counts can include work still in progress. USB frame identifiers do not provide an upstream frame-drop count.
 
 Receipt and decode times cover only stages the app can see. They omit upstream source timing, processing in the card, display scanout and audio output latency. Use the [hardware procedures](hardware-test-matrix.md) for physical A/V and optical measurements.
