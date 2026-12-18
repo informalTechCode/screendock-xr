@@ -5,6 +5,8 @@ ScreenDock XR lets you view HDMI sources, such as a laptop or console, on an And
 <a id="support"></a>
 <a href="https://www.buymeacoffee.com/informaltech" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
 
+[Informal Tech on YouTube](https://www.youtube.com/@informal-tech)
+
 [![Android checks and builds](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml/badge.svg)](https://github.com/informalTechCode/screendock-xr/actions/workflows/android.yml)
 
 ![ScreenDock XR tiled output with five synthetic inputs](docs/synthetic-five-inputs.png)
@@ -17,7 +19,7 @@ Until the first ScreenDock XR release is available, you can try the reviewed sou
 
 1. Open the latest ScreenDock XR release and expand **Assets**. For your first viewer, download `ScreenDock-XR-<version>-<commit>.apk`. Open the downloaded APK on the phone, tablet or XR puck and choose **Install**. If Android asks, allow the browser or file manager to install it. [GitHub Releases](https://github.com/informalTechCode/screendock-xr/releases) · [Install from a computer or update](docs/user-guide.md#install-or-update)
 2. Connect the laptop or console’s **HDMI output** to the capture card’s **HDMI input**. Plug the card’s **USB output** into the Android device or puck and turn on the source.
-3. Open **ScreenDock XR** and keep it in focus. With one card, the viewer tries it in **Display 1**. With several cards, pick one. Allow Android’s camera and USB access prompts when shown. Leave **Capture format & resolution** on **Automatic** to prefer YUY2 and select its highest resolution at 30 fps when available. For a card that offers a higher resolution in MJPEG, choose **MJPEG** manually. [Choose a capture mode](docs/capture-compatibility.md#choose-a-mode)
+3. Open **ScreenDock XR** and keep it in focus. With one card, the viewer tries it in **Display 1**. With several cards, pick one. Allow Android’s camera and USB access prompts when shown. **Capture format & resolution → Automatic** requests the highest resolution the card advertises across YUY2 and MJPEG. It prefers YUY2 when both offer that resolution, then 30 or 29.97 fps when available. [Choose a capture mode](docs/capture-compatibility.md#choose-a-mode)
 4. Once the picture appears, tap it to open **Controls**. Display 1 plays supported card audio automatically. Choose **Audio source** to mute or change feeds. If the viewer stays on the idle screen, tap **Controls → Select input** to pick the card manually.
 
 <a href="docs/screenshots/controls.png"><img src="docs/screenshots/controls.png" alt="ScreenDock XR Controls on an Android emulator, showing display selection and workspace controls." width="360"></a>
@@ -50,7 +52,7 @@ On a physical Aura puck, both an Elgato Cam Link 4K and an UltraSemi USB3 Video 
 ## Documentation
 
 - **Setup and help** · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [Audio](docs/audio.md) · [USB connections](docs/usb-connections.md)
-- **Compatibility and test results** · [Capture cards and formats](docs/capture-compatibility.md) · [Release verification](docs/first-build-debrief.md) · [Hardware test matrix](docs/hardware-test-matrix.md)
+- **Compatibility and test results** · [Supported smart glasses on Android](docs/glasses-support.md#supported-models) · [Capture cards and formats](docs/capture-compatibility.md) · [Release verification](docs/first-build-debrief.md) · [Hardware test matrix](docs/hardware-test-matrix.md)
 - **How the app works** · [Architecture](docs/architecture.md) · [Frame timing](docs/frame-timing.md) · [Performance](docs/performance.md) · [Privacy](PRIVACY.md) · [Threat model](docs/threat-model.md)
 - **Build and contribute** · [Development](docs/development.md) · [Testing](docs/testing.md) · [CI and signing](docs/ci-signing.md) · [Contributing](CONTRIBUTING.md) · [Licensing](docs/licensing.md)
 

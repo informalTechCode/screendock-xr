@@ -20,6 +20,7 @@ import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.SceneView
 import io.github.informaltechcode.quietview.render.ScenePointer
 import io.github.informaltechcode.quietview.setScreenRecordingAllowed
+import io.github.informaltechcode.quietview.tracking.AuraInputControl
 import io.github.informaltechcode.quietview.tracking.GlassesDisplayMode
 import io.github.informaltechcode.quietview.tracking.GlassesTracking
 import java.io.IOException
@@ -35,8 +36,16 @@ class ExternalWorkspace(
     private var presentation: ContentPresentation? = null
     private var sleepingDisplay: Bundle? = null
     private var waitingForDisplay = false
+    private data class InputSwitch(val control: AuraInputControl, val displayId: Int, val name: String, val pointer: ScenePointer)
+    private val main = Handler(Looper.getMainLooper())
+    private var inputSwitch: InputSwitch? = null
+    private val endSwitch = Runnable {
+        inputSwitch = null
+        if (presentation == null) stop("Glasses display unavailable after the input change")
+    }
     val isPresenting get() = presentation != null
     val hasSleepTarget get() = sleepingDisplay != null
+    internal val awaitingModeDisplay get() = presentation == null && inputSwitch != null
     var allowScreenRecording = false
         set(value) {
             if (field == value) return
@@ -59,12 +68,14 @@ class ExternalWorkspace(
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
+            restoreModeDisplay()
             reopenDisplay()
             onChanged()
         }
         override fun onDisplayChanged(displayId: Int) {
             // The phone's own variable refresh rate doesn't affect a presentation.
             if (displayId == Display.DEFAULT_DISPLAY) return
+            restoreModeDisplay()
             reopenDisplay()
             val panel = presentation
             if (panel != null && panel.display.displayId == displayId) {
@@ -117,7 +128,8 @@ class ExternalWorkspace(
     fun suspendForSleep() {
         waitingForDisplay = false
         sleepingDisplay = sleepState()
-        if (presentation != null) release("External workspace paused")
+        if (presentation != null || inputSwitch != null) release("External workspace paused")
+        else tracker.stop()
     }
 
     fun restoreAfterSleep(state: Bundle) {
@@ -131,7 +143,50 @@ class ExternalWorkspace(
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
     private fun displayClosed(reason: String) {
-        if (screenUnlocked()) stop(reason) else suspendForSleep()
+        if (!screenUnlocked()) {
+            suspendForSleep()
+            return
+        }
+        val change = inputSwitch
+        if (change == null || !change.control.canRestoreDisplay()) {
+            stop(reason)
+            return
+        }
+        val old = presentation
+        presentation = null
+        old?.dismiss()
+        warning = null
+        status = "Waiting for the glasses display after the input change"
+        restoreModeDisplay()
+        onChanged()
+    }
+
+    private fun restoreModeDisplay() {
+        val change = inputSwitch ?: return
+        if (presentation != null) return
+        val output = targets.singleOrNull { it.displayId == change.displayId && it.name == change.name } ?: return
+        resumeModeDisplay(change.control, output)
+    }
+
+    internal val waitingModeSession get() = inputSwitch?.control?.takeIf { awaitingModeDisplay }
+
+    internal fun resumeModeDisplay(control: AuraInputControl, display: Display): Boolean {
+        val change = inputSwitch ?: return false
+        if (presentation != null || change.control !== control || !screenUnlocked() || !control.canRestoreDisplay()) return false
+        val current = targets.singleOrNull { it.displayId == display.displayId && it.name == display.name } ?: return false
+        if (current.flags and Display.FLAG_SECURE == 0 || current.state == Display.STATE_OFF) return false
+        inputSwitch = change.copy(displayId = current.displayId, name = current.name)
+        return showPresentation(current, null, change.pointer)
+    }
+
+    internal fun requestAuraInput(pointer: ScenePointer, control: AuraInputControl, mode: GlassesDisplayMode): Boolean {
+        val panel = presentation ?: return false
+        if (panel.pointer !== pointer || !screenUnlocked() || !control.canRestoreDisplay() || !control.request(mode)) return false
+        // Android may dismiss Presentation when its resolution changes or publish a new logical display.
+        inputSwitch = InputSwitch(control, panel.display.displayId, panel.targetName, pointer)
+        main.removeCallbacks(endSwitch)
+        main.postDelayed(endSwitch, 15_000L)
+        return true
     }
 
     private fun reopenDisplay() {
@@ -188,7 +243,12 @@ class ExternalWorkspace(
             onChanged()
             return true
         } catch (_: WindowManager.InvalidDisplayException) {
-            stop("External display unavailable")
+            if (inputSwitch == null) stop("External display unavailable") else {
+                presentation = null
+                panel.dismiss()
+                status = "Waiting for the glasses display after the input change"
+                onChanged()
+            }
             return false
         }
     }
@@ -218,6 +278,8 @@ class ExternalWorkspace(
     }
 
     private fun release(reason: String) {
+        main.removeCallbacks(endSwitch)
+        inputSwitch = null
         val previous = presentation
         presentation = null
         previous?.dismiss()
@@ -243,6 +305,7 @@ class ExternalWorkspace(
 
     private inner class ContentPresentation(context: Context, display: Display, val pointer: ScenePointer) : Presentation(context, display) {
         val targetName = display.name
+        private val initialMode = display.mode
         @Volatile var useHeadPose = false
         private val refreshSession = Any()
         var requestedRefresh: ExternalDisplayMode? = null
@@ -295,7 +358,11 @@ class ExternalWorkspace(
                     tracker.verticalFovDegrees() ?: 32f, mode == GlassesDisplayMode.SIDE_BY_SIDE, mode == null,
                 )
             }, queryCameraForFlat = true, secure = !allowScreenRecording, onFailure = {
-                if (presentation === this) stop("External display renderer unavailable")
+                if (presentation === this) {
+                    if (inputSwitch != null && (!display.isValid || display.mode.physicalWidth != initialMode.physicalWidth ||
+                            display.mode.physicalHeight != initialMode.physicalHeight)) displayClosed("External display reconfigured")
+                    else stop("External display renderer unavailable")
+                }
             })
             scene.pointer = pointer
             setContentView(scene)

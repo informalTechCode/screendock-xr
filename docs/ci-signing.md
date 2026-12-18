@@ -6,6 +6,8 @@ The Android workflow compiles all three viewer variants, runs JVM tests and Andr
 
 The final installation job installs, launches and reinstalls all three signed APKs on the same emulator. It checks that the packages have distinct UIDs and that each can bind to each of its two peers. After those checks pass, maintainers can download the `ScreenDock-XR-signed-<run>-<attempt>` artifact. End users get the individual APKs under **Releases → Assets** after the manual release workflow publishes them. A private repository restricts both downloads to people with access.
 
+If only the installation job needs a retry, the final artifact name records the successful installation attempt. Its build provenance keeps the original signing attempt. The publish workflow checks that attempt against the signing job history for the same Android run and commit.
+
 ## Trusted signing and recovery
 
 The `release-signing` environment permits only the `main` branch. A push to `main` starts the checks and signs if they pass. A direct tag push runs checks. To sign an existing release tag, dispatch the workflow from `main` with the tag as its `version_tag` input. The tag must point to a commit reachable from the trusted checkout and match that commit’s Android version name, prefixed with `v`. Each stage revalidates the selected revision. Before signing, CI verifies the unsigned artifact digests and manifest metadata from the same run. Only the signing step receives these environment secrets.

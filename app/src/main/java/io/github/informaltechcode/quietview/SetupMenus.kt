@@ -143,11 +143,12 @@ internal class SetupMenus(
         }
         val available = availableCards()
         val targets = parts.flatMap { (viewer, part) -> part.inputs.map { viewer to it } }
+        fun matches(input: SavedInput, cards: List<UsbDevice>) = cards.filter { device ->
+            input.card?.let { it.vendor == device.vendorId && it.product == device.productId } == true
+        }
         val rows = targets.map { (viewer, input) ->
             val model = input.card
-            val choices = if (model == null) emptyList() else available.filter {
-                it.vendorId == model.vendor && it.productId == model.product
-            }
+            val choices = matches(input, available)
             val sameModelSlots = targets.count { (_, other) -> model != null && other.card?.vendor == model.vendor && other.card.product == model.product }
             val ambiguous = model != null && requiresCardChoice(model, choices.size, sameModelSlots)
             Assignment(viewer, input, choices, if (ambiguous) null else choices.singleOrNull()?.connectionKey, !ambiguous)
@@ -158,7 +159,8 @@ internal class SetupMenus(
         lateinit var dialog: AlertDialog
         val apply = dialogs.action(body, "Load setup") {
             val now = availableCards()
-            if (rows.any { row -> row.key != null && now.none { it.connectionKey == row.key } }) {
+            if (rows.any { row -> matches(row.input, now).map { it.connectionKey }.toSet() !=
+                    row.choices.map { it.connectionKey }.toSet() }) {
                 dialog.dismiss()
                 preview(setup)
             } else {
