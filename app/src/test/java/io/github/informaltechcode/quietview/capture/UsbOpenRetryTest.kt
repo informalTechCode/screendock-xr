@@ -19,4 +19,11 @@ class UsbOpenRetryTest {
             assertNull("Unexpected retry for USB error $error", usbOpenRetryDelay(error, 0))
         }
     }
+
+    @Test fun resumingCanWaitBrieflyForThePreviousActivityToReleaseItsClaim() {
+        assertEquals(500L, usbOpenRetryDelay(16, 0, resuming = true))
+        assertEquals(1_500L, usbOpenRetryDelay(16, 1, resuming = true))
+        assertNull(usbOpenRetryDelay(16, 2, resuming = true))
+        assertNull(usbOpenRetryDelay(13, 0, resuming = true))
+    }
 }

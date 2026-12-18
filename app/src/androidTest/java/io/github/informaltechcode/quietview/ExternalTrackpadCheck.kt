@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package io.github.informaltechcode.quietview
 
+import android.app.Presentation
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -10,11 +12,13 @@ import android.view.Display
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.SeekBar
 import io.github.informaltechcode.quietview.capture.InputController
 import io.github.informaltechcode.quietview.geometry.LayoutStore
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.geometry.centeredRow
@@ -23,7 +27,11 @@ import io.github.informaltechcode.quietview.render.PointerHits
 import io.github.informaltechcode.quietview.render.PointerPosition
 import io.github.informaltechcode.quietview.render.RenderFrame
 import io.github.informaltechcode.quietview.render.RenderSource
+import io.github.informaltechcode.quietview.tracking.AuraFrames
+import io.github.informaltechcode.quietview.tracking.AuraInputControl
+import io.github.informaltechcode.quietview.tracking.GlassesDisplayMode
 import io.github.informaltechcode.quietview.workspace.ExternalWorkspace
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.abs
@@ -77,10 +85,12 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
     fun button(label: String) = WindowInspector.getGlobalWindowViews().asSequence().filter { it.isShown }
         .flatMap(::views).filterIsInstance<Button>().lastOrNull { it.isShown && it.text.toString().substringBefore('\n') == label }
     fun tap(label: String) = await { button(label)?.performClick() == true }
-    fun touch(action: Int, start: Long, x: Float, y: Float) = mainCall {
-        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, pad.width * x, pad.height * y, 0)
+    fun dispatchTouch(action: Int, start: Long, eventTime: Long, x: Float, y: Float) {
+        val event = MotionEvent.obtain(start, eventTime, action, pad.width * x, pad.height * y, 0)
         try { check(pad.dispatchTouchEvent(event)) } finally { event.recycle() }
     }
+    fun touch(action: Int, start: Long, x: Float, y: Float) =
+        mainCall { dispatchTouch(action, start, SystemClock.uptimeMillis(), x, y) }
     fun stroke(dx: Float = 0f, dy: Float = 0f, hold: Boolean = false, cancel: Boolean = false, afterMove: () -> Unit = {}) {
         val start = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, start, .45f, .45f)
@@ -91,20 +101,30 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         }
         touch(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, start, .45f + dx, .45f + dy)
     }
-    fun doubleTap() {
-        stroke()
-        SystemClock.sleep(70)
-        stroke()
+    fun doubleTap() = mainCall {
+        // Dispatch one gesture in a single UI turn so a busy emulator cannot split its taps.
+        val end = SystemClock.uptimeMillis()
+        for (start in listOf(end - 90, end - 10)) {
+            dispatchTouch(MotionEvent.ACTION_DOWN, start, start, .45f, .45f)
+            dispatchTouch(MotionEvent.ACTION_UP, start, start + 10, .45f, .45f)
+        }
     }
     try {
         tap("Controls")
         tap("Open external workspace")
+        tap(display.name)
+        tap("Cancel")
+        mainCall { check(!external.isPresenting && view.visibility != View.VISIBLE) }
+        tap("Controls")
+        tap("Open external workspace")
+        tap(display.name)
         mainCall {
             layout.replace(listOf(left, right))
             feeds.set(0, source)
             feeds.set(1, source)
         }
-        tap(display.name)
+        tap("Enter Workspace")
+        await { external.isPresenting }
         val pointer = mainCall {
             check(view.visibility == View.VISIBLE && preview.visibility == View.GONE)
             checkNotNull(external.pointer)
@@ -118,10 +138,16 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         aim()
         stroke()
         await { field(activity, "selected") == 1 && button("Move, resize and angle") != null }
-        tap("Cancel")
+        tap("Done")
         stroke(hold = true)
         await { button("Brightness") != null && button("Aspect ratio") != null }
-        tap("Cancel")
+        tap("Rotate picture")
+        tap("180°")
+        await { layout[1] == right.copy(pictureRotation = PictureRotation.HALF_TURN) && layout[0] == left }
+        stroke(hold = true)
+        tap("Rotate picture")
+        tap("0° · Original")
+        await { layout[1] == right }
         doubleTap()
         await { field(activity, "enlarged") == 1 }
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 50)
@@ -185,7 +211,7 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         }
         check(pointer.position == PointerPosition(.5f, .5f))
         tap("Controls")
-        tap("Settings")
+        tap("Display settings")
         tap("Glasses display settings")
         fun brightnessSlider() = WindowInspector.getGlobalWindowViews().asSequence().filter { it.isShown }.flatMap(::views)
             .filterIsInstance<SeekBar>().firstOrNull { it.isShown && it.contentDescription == "Workspace brightness" }
@@ -201,8 +227,95 @@ internal fun ViewerInstrumentation.checkExternalTrackpad() {
         tap("Refresh rate")
         tap("Automatic")
         await { external.refreshRates()?.preferredModeId == 0 }
+        tap("Refresh rate")
+        tap(advertised.rateLabel)
+        await { external.refreshRates()?.preferredModeId == advertised.id }
         tap("Done")
-        tap("Exit workspace")
+
+        val lease = field(external, "lease")
+        fun presentation() = field(external, "presentation") as Presentation
+        fun secure(panel: Presentation) = checkNotNull(panel.window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        mainCall { check(!external.allowScreenRecording && secure(presentation())) }
+        for (allow in listOf(true, false)) {
+            mainCall {
+                val previousPanel = presentation()
+                external.allowScreenRecording = allow
+                val current = presentation()
+                check(!previousPanel.isShowing && current.isShowing && secure(current) == !allow)
+                check(field(current, "scene") !== field(previousPanel, "scene"))
+                check(field(external, "lease") === lease && external.pointer === pointer)
+                check(external.brightness == 55 && external.refreshRates()?.preferredModeId == advertised.id)
+            }
+            await { (field(presentation(), "scene") as View).isAttachedToWindow }
+        }
+
+        tap("Controls")
+        tap("Glasses controls")
+        tap("Use tiled view")
+        val beforeSleep = mainCall { layout.visible }
+        val events = field(activity, "lockEvents") as BroadcastReceiver
+        fun screenEvent(action: String) = mainCall { events.onReceive(activity, Intent(action)) }
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        mainCall {
+            check(!external.isPresenting && field(activity, "screenAvailable") == false)
+            // Live USB workers release their sources on sleep and reopen asynchronously on wake.
+            feeds.set(0, null)
+            feeds.set(1, null)
+        }
+        screenEvent(Intent.ACTION_SCREEN_ON)
+        await { external.isPresenting }
+        val resumed = mainCall {
+            val panel = field(external, "presentation") as Presentation
+            check(panel.display.displayId == display.displayId)
+            check(external.brightness == 55 && external.refreshRates()?.preferredModeId == advertised.id)
+            check(view.visibility == View.VISIBLE && preview.visibility == View.GONE)
+            check(field(activity, "externalTiles") == true && field(activity, "selected") == 1)
+            check(layout.visible == beforeSleep)
+            feeds.set(0, source)
+            feeds.set(1, source)
+            controller.rescan()
+            checkNotNull(external.pointer)
+        }
+        screenEvent(Intent.ACTION_USER_PRESENT)
+        await { external.pointer === resumed && resumed.hits.target(0) != null && resumed.hits.target(1) != null &&
+            resumed.hits.target(1, PanelHandle.MOVE) == null }
+
+        tap("Controls")
+        tap("Glasses controls")
+        val oldModeButton = mainCall { checkNotNull(button("Use spatial layout")) }
+        mainCall {
+            external.stop()
+            external.show(display)
+            check(oldModeButton.performClick())
+            check(field(activity, "externalTiles") == false)
+            check(external.isPresenting && external.pointer !== resumed)
+        }
+        await { button("Use spatial layout") == null }
+        // A mode change can dismiss a real Presentation while leaving its Android display valid.
+        // Supply the same readback as a connected Aura without opening any USB or network session.
+        var attached = true
+        val input = AuraInputControl({ attached }) {}
+        val now = System.nanoTime()
+        checkNotNull(input.nextCommand(now))
+        val monoReply = ByteBuffer.allocate(12).putShort(0x2821).putInt(6).putInt(1).putShort(0x2200).array()
+        val wire = AuraFrames(ByteArrayInputStream(monoReply))
+        input.reply(checkNotNull(wire.next()), wire, now)
+        val beforeChange = mainCall {
+            val panel = presentation()
+            check(!external.requestAuraInput(resumed, input, GlassesDisplayMode.SIDE_BY_SIDE))
+            check(external.requestAuraInput(checkNotNull(external.pointer), input, GlassesDisplayMode.SIDE_BY_SIDE))
+            panel.dismiss()
+            panel
+        }
+        await { external.isPresenting && presentation() !== beforeChange && secure(presentation()) }
+        mainCall {
+            attached = false
+            presentation().dismiss()
+        }
+        await { !external.isPresenting && !external.awaitingModeDisplay && field(external, "lease") == null }
+        screenEvent(Intent.ACTION_SCREEN_OFF)
+        screenEvent(Intent.ACTION_USER_PRESENT)
         mainCall {
             check(!external.isPresenting && view.visibility == View.GONE && preview.visibility == View.VISIBLE)
         }

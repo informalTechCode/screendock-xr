@@ -12,6 +12,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureTest {
+    @Test fun suggestAdvertisedMjpegOnlyAfterAYuy2Failure() {
+        val slot = InputController.Slot(0)
+        slot.choices = UvcDescriptors.parse(videoConfiguration(), 1)
+        val raw = slot.choices.first { it.format == VideoFormat.YUY2 }
+        val jpeg = slot.choices.first { it.format == VideoFormat.MJPEG }
+        slot.attemptedMode = raw
+        slot.status = InputStatus.ACTIVE
+        assertNull(slot.mjpegSuggestion)
+        slot.status = InputStatus.ERROR
+        assertNotNull(slot.mjpegSuggestion)
+        slot.attemptedMode = jpeg
+        assertNull(slot.mjpegSuggestion)
+        slot.attemptedMode = raw
+        slot.choices = listOf(raw)
+        assertNull(slot.mjpegSuggestion)
+    }
+
     @Test fun acceptsTaggedArm64NativeHandles() {
         assertTrue(isUsbError(-71L))
         assertTrue(isUsbError(0L))
@@ -35,7 +52,7 @@ class CaptureTest {
         assertEquals(3072, film.endpoints.single().bytesPerService)
         assertEquals(1, film.endpoints.single().alternate)
         assertTrue(UvcDescriptors.parse(videoConfiguration(), 2).isEmpty())
-        assertNotNull(UvcDescriptors.balanced(modes, 5))
+        assertNotNull(UvcDescriptors.automaticMode(modes))
     }
 
     @Test fun superSpeedCompanionOnlyUpdatesTheImmediatelyPrecedingEndpoint() {
@@ -58,7 +75,7 @@ class CaptureTest {
         assertFalse(misplaced.single().rateControl)
     }
 
-    @Test fun resolutionPickerGroupsCardSizesAndPreservesTheExactTransportMode() {
+    @Test fun resolutionPickerGroupsOnlyTheChosenFormatAndPreservesExactTimings() {
         val source = UvcDescriptors.parse(videoConfiguration(), 1).first { it.format == VideoFormat.MJPEG }
         val jpeg = source.copy(width = 1920, height = 1200, interval100ns = 333_333)
         val fractional = jpeg.copy(interval100ns = 333_667)
@@ -67,28 +84,167 @@ class CaptureTest {
         val small = jpeg.copy(width = 960, height = 540)
         val film = jpeg.copy(width = 3840, height = 2160, interval100ns = 400_000)
         val inventory = listOf(raw, fractional, small, film, sixty, jpeg)
-        val sizes = captureResolutions(inventory, null)
-        assertEquals(listOf("1920 × 1200 · 30 / 60 fps", "960 × 540 · 30 fps"), sizes.map { it.label })
-        assertEquals(listOf(jpeg, sixty), sizes.first().rates.map { it.mode })
-        assertEquals(sizes, captureResolutions(inventory.reversed(), null))
-        assertEquals(raw, captureResolutions(inventory, raw).first().rates.first().mode)
-        assertEquals(fractional, captureResolutions(inventory, fractional).first().rates.first().mode)
-        assertTrue(captureResolutions(listOf(film), film).isEmpty())
-        assertEquals(film, UvcDescriptors.balanced(listOf(film), 1))
+        val sizes = captureResolutions(inventory, VideoFormat.MJPEG, null)
+        assertEquals(listOf("3840 × 2160 · 16:9", "1920 × 1200 · 16:10", "960 × 540 · 16:9"), sizes.map { it.label })
+        assertEquals(listOf("25 fps"), sizes.first().rateLabels)
+        assertEquals(listOf(fractional, jpeg, sixty), sizes[1].modes)
+        assertEquals(listOf("29.97 fps", "30 fps", "59.94 fps"), sizes[1].rateLabels)
+        assertEquals(sizes, captureResolutions(inventory.reversed(), VideoFormat.MJPEG, null))
+        assertEquals(raw, captureResolutions(inventory, VideoFormat.YUY2, jpeg).single().modes.single())
+        val duplicate = fractional.copy(frameIndex = fractional.frameIndex + 1)
+        assertEquals(duplicate, captureResolutions(inventory + duplicate, VideoFormat.MJPEG, duplicate)[1].modes.first())
+        assertEquals(film, UvcDescriptors.automaticMode(listOf(film)))
+    }
+
+    @Test fun pickerKeepsSeparatePictureShapesForTheSameAdvertisedGrid() {
+        val frame = videoFrame(7, 720, 480, 720 * 480 * 2, 333_333)
+        val fourByThree = bytes(11, 36, 6, 3, 1, 0, 1, 4, 3, 0, 0)
+        val modes = UvcDescriptors.parse(videoConfiguration(mjpegFrame = frame, extraMjpeg = fourByThree + frame), 1)
+        val choices = captureResolutions(modes, VideoFormat.MJPEG, current = null)
+        assertEquals(listOf("720 × 480 · 3:2 grid · 4:3 picture", "720 × 480 · 3:2 grid · 16:9 picture"),
+            choices.map { it.label })
+        assertEquals(listOf(3, 1), choices.map { it.modes.single().formatIndex })
+    }
+
+    @Test fun pickerDistinguishesExactIntervalsThatRoundToTheSameFrameRate() {
+        val frame = videoFrame(7, 1920, 1080, 2_000_000, 333_333, 333_334, 400_000)
+        val modes = UvcDescriptors.parse(videoConfiguration(mjpegFrame = frame), 1)
+        val choice = captureResolutions(modes, VideoFormat.MJPEG, current = null).single()
+        assertEquals(listOf("25 fps", "30 fps (33333400 ns)", "30 fps (33333300 ns)"), choice.rateLabels)
+        assertEquals(listOf(400_000, 333_334, 333_333), choice.modes.map { it.interval100ns })
+    }
+
+    @Test fun automaticChoosesMorePixelsAcrossFormatsEvenWhenOnlySmallerModesOfferThirty() {
+        val modes = UvcDescriptors.parse(videoConfiguration(), 1)
+        val jpeg = modes.first { it.format == VideoFormat.MJPEG }
+        val smallerRaw = modes.first { it.format == VideoFormat.YUY2 }.copy(width = 1920, height = 1080)
+        val widerJpeg = jpeg.copy(width = 4096, height = 1080, interval100ns = 333_667)
+        for (interval in listOf(166_667, 416_667)) { // 60 or 24 fps is all the card offers at 4K.
+            val uhd = jpeg.copy(width = 3840, height = 2160, interval100ns = interval)
+            val choices = listOf(smallerRaw, uhd, widerJpeg)
+            assertEquals(uhd, UvcDescriptors.automaticMode(choices))
+            assertEquals(uhd, UvcDescriptors.automaticMode(choices.reversed()))
+        }
+    }
+
+    @Test fun automaticPrefersYuy2AtTheWinningResolutionBeforeComparingRates() {
+        val modes = UvcDescriptors.parse(videoConfiguration(), 1)
+        val jpegThirty = modes.single { it.format == VideoFormat.MJPEG && it.interval100ns == 333_333 }
+        val raw = modes.single { it.format == VideoFormat.YUY2 }.copy(width = jpegThirty.width, height = jpegThirty.height)
+        val smallerRawThirty = raw.copy(width = 1280, height = 720)
+        for (interval in listOf(166_667, 400_000)) {
+            val rawAtFullHd = raw.copy(interval100ns = interval)
+            val choices = listOf(jpegThirty, smallerRawThirty, rawAtFullHd)
+            assertEquals(rawAtFullHd, UvcDescriptors.automaticMode(choices))
+            assertEquals(rawAtFullHd, UvcDescriptors.automaticMode(choices.reversed()))
+        }
+    }
+
+    @Test fun automaticFormatFallbackRespondsToModeErrorsAndRespectsDeviceOwnership() {
+        for (error in listOf(5, 12, 22, USB_BANDWIDTH_ERROR, 32, 34, 71, 75, 110)) assertTrue(modeStartupError(error))
+        for (error in listOf(1, 11, 13, 16, 19, 108, 2001)) assertFalse(modeStartupError(error))
+    }
+
+    @Test fun automaticFormatFallbackCannotReturnToTheFailedFormatOrExceedTheBandwidthDownshift() {
+        val base = UvcDescriptors.parse(videoConfiguration(), 1).first()
+        for (first in VideoFormat.entries) {
+            val other = VideoFormat.entries.single { it != first }
+            val hd = base.copy(format = first, width = 1920, height = 1080)
+            val hdOther = hd.copy(format = other)
+            val uhd = hd.copy(width = 3840, height = 2160)
+            val all = listOf(hd, hdOther, uhd, uhd.copy(format = other))
+            val reduced = startupModesAfterFallback(all, hd, restrictFormat = false)
+            assertEquals(listOf(hd, hdOther), reduced)
+            assertEquals(hdOther, UvcDescriptors.automaticMode(reduced.filter { it.format != first }))
+            // The first-frame watchdog reparses all descriptors when opening the other format.
+            assertEquals(listOf(hdOther), startupModesAfterFallback(all, hdOther, restrictFormat = true))
+        }
+    }
+
+    @Test fun bandwidthRetriesHigherResolutionAlternateBeforeTheOriginalFullHdMode() {
+        val source = UvcDescriptors.parse(videoConfiguration(), 1).first()
+        val raw4k = source.copy(format = VideoFormat.YUY2, width = 3840, height = 2160)
+        val rawHd = raw4k.copy(width = 1920, height = 1080)
+        for ((width, height) in listOf(3840 to 2160, 2560 to 1440)) {
+            val jpeg = raw4k.copy(format = VideoFormat.MJPEG, width = width, height = height)
+            val choices = listOf(raw4k, rawHd, jpeg)
+            val hd = UvcDescriptors.automaticBandwidthFallback(raw4k, choices, USB_BANDWIDTH_ERROR, automatic = true)
+            assertEquals(rawHd, hd)
+            assertEquals(jpeg, preferredStartupFallback(jpeg, hd))
+            val afterSwitch = startupModesAfterFallback(choices, jpeg, restrictFormat = true)
+            val alternate = UvcDescriptors.automaticMode(afterSwitch.filter { it.format != jpeg.format })
+            assertEquals(rawHd, preferredStartupFallback(alternate, hd))
+            assertEquals(listOf(rawHd), startupModesAfterFallback(choices, rawHd, restrictFormat = false))
+        }
+        assertEquals(rawHd, preferredStartupFallback(rawHd.copy(format = VideoFormat.MJPEG), rawHd))
+        assertEquals(rawHd, preferredStartupFallback(rawHd.copy(format = VideoFormat.MJPEG, width = 1280, height = 720), rawHd))
+    }
+
+    @Test fun noPictureOnTheHighResolutionRetryStillTriesBothFullHdFormats() {
+        val base = UvcDescriptors.parse(videoConfiguration(), 1).first()
+        val raw4k = base.copy(format = VideoFormat.YUY2, width = 3840, height = 2160)
+        val rawHd = raw4k.copy(width = 1920, height = 1080)
+        val jpeg4k = raw4k.copy(format = VideoFormat.MJPEG)
+        val jpegHd = rawHd.copy(format = VideoFormat.MJPEG)
+        val choices = listOf(raw4k, rawHd, jpeg4k, jpegHd)
+        val retry = requireNotNull(StartupAttempt(raw4k).next(choices, USB_BANDWIDTH_ERROR))
+        assertEquals(jpeg4k, retry.mode)
+        val downshift = requireNotNull(retry.next(choices, 110))
+        assertEquals(rawHd, downshift.mode)
+        assertEquals(listOf(rawHd, jpegHd), downshift.available(choices))
+        val last = requireNotNull(downshift.next(choices, USB_BANDWIDTH_ERROR))
+        assertEquals(jpegHd, last.mode)
+        assertNull(last.next(choices, USB_BANDWIDTH_ERROR))
+        assertNull(retry.next(choices, 16))
+    }
+
+    @Test fun automaticPrefersNominalThirtyThenUsesAdvertisedRatesInTheWinningFormat() {
+        val mode = UvcDescriptors.parse(videoConfiguration(), 1).single { it.format == VideoFormat.YUY2 }
+        fun checkIntervals(expected: Int, vararg intervals: Int) {
+            val choices = intervals.map { mode.copy(interval100ns = it) }
+            assertEquals(expected, UvcDescriptors.automaticMode(choices)?.interval100ns)
+            assertEquals(expected, UvcDescriptors.automaticMode(choices.reversed())?.interval100ns)
+        }
+        checkIntervals(333_333, 166_667, 333_667, 333_333, 400_000)
+        checkIntervals(333_667, 400_000, 333_667, 166_667)
+        checkIntervals(400_000, 416_667, 312_500, 400_000) // 25 fps before 24 or 32 fps.
+        checkIntervals(200_000, 166_667, 200_000) // 50 fps before 60 fps.
+        assertNull(UvcDescriptors.automaticMode(emptyList()))
+    }
+
+    @Test fun automaticRetriesFullHdOnlyWhenFourKExhaustsUsbBandwidth() {
+        val source = UvcDescriptors.parse(videoConfiguration(), 1).first { it.format == VideoFormat.MJPEG }
+        val fullHd = source.copy(width = 1920, height = 1080, interval100ns = 333_667)
+        val uhd = fullHd.copy(width = 3840, height = 2160)
+        val choices = listOf(uhd, fullHd.copy(interval100ns = 166_667), fullHd.copy(format = VideoFormat.YUY2), fullHd)
+        assertEquals(fullHd, UvcDescriptors.automaticBandwidthFallback(uhd, choices, USB_BANDWIDTH_ERROR, automatic = true))
+        assertEquals(fullHd.copy(format = VideoFormat.YUY2), UvcDescriptors.automaticBandwidthFallback(
+            uhd.copy(format = VideoFormat.YUY2), choices, USB_BANDWIDTH_ERROR, automatic = true,
+        ))
+        assertNull(UvcDescriptors.automaticBandwidthFallback(uhd, choices, 16, automatic = true))
+        assertNull(UvcDescriptors.automaticBandwidthFallback(uhd, choices, USB_BANDWIDTH_ERROR, automatic = false))
+        assertNull(UvcDescriptors.automaticBandwidthFallback(fullHd, choices, USB_BANDWIDTH_ERROR, automatic = true))
+        assertNull(UvcDescriptors.automaticBandwidthFallback(uhd, listOf(uhd), USB_BANDWIDTH_ERROR, automatic = true))
+
+        val portraitUhd = uhd.copy(width = 2160, height = 3840)
+        val portraitFullHd = fullHd.copy(width = 1080, height = 1920)
+        assertEquals(portraitFullHd, UvcDescriptors.automaticBandwidthFallback(
+            portraitUhd, choices + portraitFullHd, USB_BANDWIDTH_ERROR, automatic = true,
+        ))
     }
 
     @Test fun continuousFrameIntervalsOfferOnlySupportedThirtyAndSixtySteps() {
-        fun rates(min: Int, max: Int, step: Int): List<ResolutionRate> {
+        fun rates(min: Int, max: Int, step: Int): List<VideoMode> {
             val range = videoFrame(7, 1920, 1080, 2_000_000, min, max, step).apply { this[25] = 0 }
             val modes = UvcDescriptors.parse(videoConfiguration(mjpegFrame = range), 1)
                 .filter { it.format == VideoFormat.MJPEG }
             assertTrue(modes.isNotEmpty() && modes.all { it.interval100ns in min..max && (it.interval100ns - min) % step == 0 })
-            return captureResolutions(modes, null).flatMap { it.rates }
+            return modes.filter { nominalCaptureRate(it.interval100ns) != null }.sortedByDescending { it.interval100ns }
         }
         val choices = rates(83_333, 833_330, 83_333)
-        assertEquals(listOf(30, 60), choices.map { it.fps })
-        assertEquals(listOf(333_332, 166_666), choices.map { it.mode.interval100ns })
-        assertEquals(listOf(333_328, 166_664), rates(41_666, 12_500_000, 41_666).map { it.mode.interval100ns })
+        assertEquals(listOf(30, 60), choices.map { nominalCaptureRate(it.interval100ns) })
+        assertEquals(listOf(333_332, 166_666), choices.map { it.interval100ns })
+        assertEquals(listOf(333_328, 166_664), rates(41_666, 12_500_000, 41_666).map { it.interval100ns })
         assertTrue(rates(200_000, 400_000, 200_000).isEmpty())
     }
 
@@ -210,13 +366,15 @@ class CaptureTest {
         maximumJpegBytes: Int = 1920 * 1080 * 2,
         duplicateControl: Boolean = false,
         mjpegFrame: ByteArray? = null,
+        extraMjpeg: ByteArray = byteArrayOf(),
         endpointPacket: Int = 0x1400,
         endpointSuffix: ByteArray = byteArrayOf(),
     ): ByteArray {
         val videoControl = bytes(9, 4, 0, 0, 0, 14, 1, 0, 0)
         val controlHeader = bytes(13, 36, 1, 0x10, 1, 13, 0, 0x80, 0xf0, 0xfa, 2, 1, 1)
         val streaming = bytes(9, 4, 1, 0, 0, 14, 2, 0, 0)
-        val streamingHeader = bytes(13, 36, 1, 2, 13, 0, 0x81, 0, 1, 0, 0, 0, 0)
+        val formatCount = if (extraMjpeg.isEmpty()) 2 else 3
+        val streamingHeader = bytes(13, 36, 1, formatCount, 13, 0, 0x81, 0, 1, 0, 0, 0, 0)
         val mjpeg = bytes(11, 36, 6, 1, 1, 0, 1, 16, 9, 0, 0)
         val color = bytes(6, 36, 13, 1, 1, 1)
         val raw = bytes(27, 36, 4, 2, 1, 0x59, 0x55, 0x59, 0x32, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa,
@@ -225,7 +383,7 @@ class CaptureTest {
         val endpoint = bytes(7, 5, 0x81, 1, endpointPacket, endpointPacket shr 8, 1)
         val extra = if (duplicateControl) videoControl.copyOf().apply { this[2] = 2 } + controlHeader else byteArrayOf()
         return configuration(videoControl, controlHeader, streaming, streamingHeader, mjpeg,
-            mjpegFrame ?: videoFrame(7, 1920, 1080, maximumJpegBytes, 333333, 333667), color, raw,
+            mjpegFrame ?: videoFrame(7, 1920, 1080, maximumJpegBytes, 333333, 333667), color, extraMjpeg, raw,
             videoFrame(5, rawWidth, 480, rawWidth * 480 * 2, 333333), alternate, endpoint, endpointSuffix, extra)
     }
 

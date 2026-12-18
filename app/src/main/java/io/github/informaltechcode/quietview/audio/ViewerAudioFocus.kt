@@ -43,7 +43,14 @@ internal class ViewerAudioFocus(
     private var current: Lease? = null
     private var custodian: Lease? = null
 
-    fun request(changed: (Int) -> Unit) {
+    fun request(mixWithOtherApps: Boolean = false, changed: (Int) -> Unit) {
+        if (mixWithOtherApps) {
+            // Release even an old lease held on behalf of the other viewer. Android applies
+            // focus fades to a whole UID, including tracks that did not ask for focus.
+            close()
+            changed(AudioManager.AUDIOFOCUS_GAIN)
+            return
+        }
         release()
         val lease = Lease(changed)
         current = lease
@@ -184,7 +191,7 @@ internal class ViewerAudioFocus(
     }
 }
 
-/** Primary arbitrates both independent viewers. The elected viewer requests focus under its own UID. */
+/** Primary coordinates participating viewers. The elected viewer requests focus under its own UID. */
 internal object ViewerFocusBroker {
     private val ui = Handler(Looper.getMainLooper())
     private val members = linkedMapOf<IBinder, Member>()

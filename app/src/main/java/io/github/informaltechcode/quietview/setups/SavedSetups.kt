@@ -6,8 +6,10 @@ import io.github.informaltechcode.quietview.capture.ModePreference
 import io.github.informaltechcode.quietview.capture.VideoFormat
 import io.github.informaltechcode.quietview.geometry.INPUT_LIMIT
 import io.github.informaltechcode.quietview.geometry.PictureFraming
+import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
+import io.github.informaltechcode.quietview.peer.ViewerRole
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -23,10 +25,15 @@ internal data class ViewerSetup(val inputs: List<SavedInput>, val audioSlot: Int
             put("name", p.label)
             put("brightness", p.brightness)
             put("framing", p.framing.name)
+            put("pictureRotation", p.pictureRotation.clockwiseDegrees)
             put("geometry", JSONArray(listOf(p.x, p.y, p.depth, p.yaw, p.size.width, p.size.height)))
             put("lock", p.locked)
             card?.let { put("card", JSONArray(listOf(it.vendor, it.product, it.title, it.ambiguous))) }
-            mode?.let { put("mode", JSONArray(listOf(it.format.name, it.width, it.height, it.interval100ns))) }
+            mode?.let {
+                val identity = JSONArray(listOf(it.format.name, it.width, it.height, it.interval100ns))
+                it.pixelAspect?.let { aspect -> identity.put(aspect.toDouble()) }
+                put("mode", identity)
+            }
         })
     })
 
@@ -42,12 +49,16 @@ internal data class ViewerSetup(val inputs: List<SavedInput>, val audioSlot: Int
                 val plane = Plane(slot, coordinate(0), coordinate(1), coordinate(2), coordinate(3),
                     Size(coordinate(4), coordinate(5)), row.getBoolean("lock"),
                     brightness = row.getInt("brightness").coerceIn(10, 100), label = cleanName(row.optString("name")),
-                    framing = PictureFraming.fromStored(row.optString("framing"))).bounded()
+                    framing = PictureFraming.fromStored(row.optString("framing")),
+                    pictureRotation = PictureRotation.fromStored(row.optInt("pictureRotation"))).bounded()
                 val card = row.optJSONArray("card")?.let {
                     CardModel(it.getInt(0), it.getInt(1), cleanName(it.getString(2)), it.getBoolean(3))
                 }
                 val mode = row.optJSONArray("mode")?.let {
-                    ModePreference(VideoFormat.valueOf(it.getString(0)), it.getInt(1), it.getInt(2), it.getInt(3))
+                    val aspect = if (it.length() < 5) null else it.getDouble(4).toFloat().also { value ->
+                        require(value.isFinite() && value > 0f)
+                    }
+                    ModePreference(VideoFormat.valueOf(it.getString(0)), it.getInt(1), it.getInt(2), it.getInt(3), aspect)
                 }
                 SavedInput(plane, card, mode)
             }
@@ -60,17 +71,32 @@ internal data class ViewerSetup(val inputs: List<SavedInput>, val audioSlot: Int
 
 internal fun cleanName(value: String) = value.filterNot(Char::isISOControl).trim().take(60)
 
-internal data class NamedSetup(val id: String, val name: String, val first: ViewerSetup, val companion: ViewerSetup? = null) {
-    val paired get() = companion != null
-    fun encode() = JSONObject().put("v", 1).put("id", id).put("name", name)
-        .put("first", first.encode()).apply { companion?.let { put("companion", it.encode()) } }
+internal data class NamedSetup(
+    val id: String,
+    val name: String,
+    val first: ViewerSetup,
+    val companion: ViewerSetup? = null,
+    val companion2: ViewerSetup? = null,
+) {
+    val sharedViewers: Map<ViewerRole, ViewerSetup> get() = buildMap {
+        if (companion != null || companion2 != null) put(ViewerRole.PRIMARY, first)
+        companion?.let { put(ViewerRole.COMPANION, it) }
+        companion2?.let { put(ViewerRole.COMPANION2, it) }
+    }
+
+    fun encode() = JSONObject().put("v", if (companion2 == null) 1 else 2).put("id", id).put("name", name)
+        .put("first", first.encode()).apply {
+            companion?.let { put("companion", it.encode()) }
+            companion2?.let { put("companion2", it.encode()) }
+        }
     companion object {
         fun decode(json: JSONObject): NamedSetup {
-            require(json.getInt("v") == 1)
+            val version = json.getInt("v").also { require(it == 1 || it == 2) }
             val id = UUID.fromString(json.getString("id")).toString()
             val name = cleanName(json.getString("name")).also { require(it.isNotEmpty()) }
             return NamedSetup(id, name, ViewerSetup.decode(json.getJSONObject("first")),
-                json.optJSONObject("companion")?.let(ViewerSetup::decode))
+                json.optJSONObject("companion")?.let(ViewerSetup::decode),
+                if (version == 2) ViewerSetup.decode(json.getJSONObject("companion2")) else null)
         }
     }
 }

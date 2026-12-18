@@ -16,14 +16,23 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-data class RenderScene(val planes: List<Plane> = emptyList(), val spatial: Boolean = false, val brightness: Int = 100)
+data class PictureClarity(val sharpness: Int = 50, val shadowContrast: Int = 50)
 
-/** A secure destination. Its display-paced worker owns all EGL and texture resources. */
+data class RenderScene(
+    val planes: List<Plane> = emptyList(),
+    val spatial: Boolean = false,
+    val brightness: Int = 100,
+    val pictureClarity: PictureClarity? = null,
+)
+
+/** Its display-paced worker owns all EGL and texture resources. */
 class SceneView(
     context: Context,
     private val frames: FrameAccess,
     private val camera: (Long, Int, Int) -> CameraView = { _, _, _ -> CameraView() },
     private val queryCameraForFlat: Boolean = false,
+    secure: Boolean = true,
+    private val onFirstFrame: () -> Unit = {},
     private val onFailure: () -> Unit = {},
 ) : SurfaceView(context), SurfaceHolder.Callback {
     private val scene = AtomicReference(RenderScene())
@@ -31,7 +40,7 @@ class SceneView(
     internal var pointer: ScenePointer? = null
 
     init {
-        setSecure(true)
+        setSecure(secure)
         holder.addCallback(this)
         isFocusable = false
     }
@@ -39,7 +48,11 @@ class SceneView(
     fun update(value: RenderScene) = scene.set(value)
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        worker = RenderWorker(holder.surface, frames, scene, camera, queryCameraForFlat, pointer) { post { onFailure() } }
+        lateinit var current: RenderWorker
+        current = RenderWorker(holder.surface, frames, scene, camera, queryCameraForFlat, pointer) { failed ->
+            post { if (worker === current) { if (failed) onFailure() else onFirstFrame() } }
+        }
+        worker = current
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -59,7 +72,7 @@ private class RenderWorker(
     private val camera: (Long, Int, Int) -> CameraView,
     private val queryCameraForFlat: Boolean,
     private val pointer: ScenePointer?,
-    private val failure: () -> Unit,
+    private val renderState: (failed: Boolean) -> Unit,
 ) {
     private val thread = HandlerThread("ScreenDock XR display").apply { start() }
     private val handler = Handler(thread.looper)
@@ -71,6 +84,7 @@ private class RenderWorker(
     private var renderer: SceneRenderer? = null
     private var choreographer: Choreographer? = null
     private var failed = false
+    private var presented = false
     private val frameCallback = Choreographer.FrameCallback(::draw)
 
     init {
@@ -139,6 +153,10 @@ private class RenderWorker(
                     fail()
                     return
                 }
+                if (!presented) {
+                    presented = true
+                    renderState(false)
+                }
             }
         }
         choreographer?.postFrameCallback(frameCallback)
@@ -147,7 +165,7 @@ private class RenderWorker(
     private fun fail() {
         failed = true
         release()
-        failure()
+        renderState(true)
     }
 
     private fun release() {

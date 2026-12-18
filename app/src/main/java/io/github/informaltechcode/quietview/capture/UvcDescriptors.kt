@@ -34,7 +34,7 @@ data class VideoMode internal constructor(
     val frameRate: Double get() = 10_000_000.0 / interval100ns
     internal val frameIntervalNanos: Long get() = interval100ns * 100L
     internal val decodedBytes: Long get() = width.toLong() * height * if (format == VideoFormat.MJPEG) 4 else 2
-    internal val reservedBytes: Long get() = maximumFrameBytes * 3L + decodedBytes * 3 + 8L * 1024 * 1024
+    internal fun reservedBytes(frameCapacity: Int): Long = frameCapacity * 3L + decodedBytes * 3 + 8L * 1024 * 1024
 }
 
 internal object UvcDescriptors {
@@ -254,16 +254,28 @@ internal object UvcDescriptors {
         }
     }
 
-    fun balanced(modes: List<VideoMode>, simultaneousInputs: Int): VideoMode? {
-        val maxWidth = if (simultaneousInputs >= 3) 1280 else 1920
-        val maxHeight = if (simultaneousInputs >= 3) 720 else 1080
-        return modes.minWithOrNull(compareBy<VideoMode>(
-            { it.width > maxWidth || it.height > maxHeight },
-            { it.frameRate > 30.1 },
-            { it.format != VideoFormat.MJPEG },
-            { abs(maxWidth.toLong() * maxHeight - it.width.toLong() * it.height) },
-            { abs(30.0 - it.frameRate) },
-        ))
+    fun automaticMode(modes: List<VideoMode>): VideoMode? =
+        modes.minWithOrNull(compareByDescending<VideoMode> { it.width.toLong() * it.height }
+            .thenBy { it.format != VideoFormat.YUY2 }
+            .thenBy { it.frameRate > 30.1 }
+            .thenBy { abs(it.frameRate - 30.0) }
+            .thenByDescending { it.width }
+            .thenBy { it.interfaceNumber }.thenBy { it.formatIndex }.thenBy { it.frameIndex })
+
+    internal fun automaticBandwidthFallback(
+        attempted: VideoMode,
+        modes: List<VideoMode>,
+        error: Int,
+        automatic: Boolean,
+    ): VideoMode? {
+        if (!automatic || error != USB_BANDWIDTH_ERROR ||
+            maxOf(attempted.width, attempted.height) < 3840 || minOf(attempted.width, attempted.height) < 2160
+        ) return null
+        val portrait = attempted.height > attempted.width
+        val width = if (portrait) 1080 else 1920
+        val height = if (portrait) 1920 else 1080
+        val hd = modes.filter { it.width == width && it.height == height }
+        return automaticMode(hd.filter { it.format == attempted.format }.ifEmpty { hd })
     }
 
     private data class Control(val interfaceId: Int, val version: Int, val clockHz: Long, val streamCount: Int)

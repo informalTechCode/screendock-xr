@@ -12,6 +12,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import io.github.informaltechcode.quietview.capture.connectionKey
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
@@ -31,7 +32,12 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     )
     private val permissionAction = "${app.packageName}.GLASSES_USB.${UUID.randomUUID()}"
     private data class Permit(val id: Int, val device: UsbDevice, val callback: PendingIntent)
-    private data class DisplayProfile(val mode: GlassesDisplayMode, val verticalFov: Float, val confirmedNanos: Long)
+    private data class DisplayProfile(
+        val mode: GlassesDisplayMode,
+        val verticalFov: Float,
+        val confirmedNanos: Long,
+        val stereoHeight: Int?,
+    )
     private var pending: Permit? = null
     private var closed = false
     @Volatile private var generation = 0
@@ -40,6 +46,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     private val auraConnection = AtomicReference<AuraEthernet?>()
     @Volatile private var auraInput: AuraInputControl? = null
     private var currentStatus = TrackingStatus.IDLE
+    internal var selectedAttachment: String? = null
+        private set
     private data class BrightnessRequest(val session: Int, val level: Int, val done: (Boolean) -> Unit)
     private val requestedRokidBrightness = AtomicReference<BrightnessRequest?>()
     private var knownRokidBrightness: RokidBrightness? = null
@@ -119,20 +127,30 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
         }
     }
 
+    internal fun resumeAfterSleep(attachment: String?) {
+        if (attachment == null || closed) return
+        val device = supportedDevices().firstOrNull { it.connectionKey == attachment } ?: return
+        if (manager?.hasPermission(device) == true) connect(replaceSession(), device)
+    }
+
     fun latest(nowNanos: Long = System.nanoTime()): HeadPose? = timeline.latest(nowNanos)
     fun lastStable(): HeadPose? = timeline.lastStable()
     fun recenter(): Boolean = timeline.recenter(System.nanoTime())
-    fun displayMode(): GlassesDisplayMode = auraInput?.confirmedMode(System.nanoTime()) ?: profile?.takeIf {
-        System.nanoTime() - it.confirmedNanos <= MODE_QUERY_INTERVAL * 2
-    }?.mode ?: GlassesDisplayMode.UNKNOWN
-    fun modeForSurface(width: Int, height: Int): GlassesDisplayMode? {
-        val input = auraInput ?: return displayMode().forSurface(width, height)
-        return input.forSurface(width, height, System.nanoTime())
+    private fun confirmedProfile(now: Long) = profile?.takeIf { now - it.confirmedNanos <= MODE_QUERY_INTERVAL * 2 }
+
+    fun displayMode(): GlassesDisplayMode {
+        val now = System.nanoTime()
+        return auraInput?.confirmedMode(now) ?: confirmedProfile(now)?.mode ?: GlassesDisplayMode.UNKNOWN
     }
 
-    internal val auraInputSession get() = auraInput?.takeIf { it.available() }?.session
-    internal fun requestAuraInput(mode: GlassesDisplayMode, session: Int): Boolean =
-        auraInput?.takeIf { it.session == session }?.request(mode) == true
+    fun modeForSurface(width: Int, height: Int): GlassesDisplayMode? {
+        val now = System.nanoTime()
+        auraInput?.let { return it.forSurface(width, height, now) }
+        val confirmed = confirmedProfile(now)
+        return (confirmed?.mode ?: GlassesDisplayMode.UNKNOWN).forSurface(width, height, confirmed?.stereoHeight)
+    }
+
+    internal val selectedAuraInput get() = auraInput?.takeIf { it.available() }
     internal fun auraInputStatus(width: Int, height: Int): String? =
         auraInput?.describe(width, height, System.nanoTime())
     fun verticalFovDegrees(): Float? = profile?.verticalFov
@@ -153,6 +171,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     }
 
     private fun replaceSession(): Int {
+        selectedAttachment = null
         pending?.callback?.cancel()
         pending = null
         timeline = PoseTimeline()
@@ -172,6 +191,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
     }
 
     private fun connect(id: Int, device: UsbDevice) {
+        selectedAttachment = device.connectionKey
         status(TrackingStatus.CONNECTING)
         val samples = timeline
         worker.execute {
@@ -210,8 +230,8 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             main.post { if (active()) status(next) }
         }
 
-        private fun mode(next: GlassesDisplayMode, fov: Float) {
-            val confirmed = DisplayProfile(next, fov, System.nanoTime())
+        private fun mode(next: GlassesDisplayMode, fov: Float, stereoHeight: Int? = null) {
+            val confirmed = DisplayProfile(next, fov, System.nanoTime(), stereoHeight)
             main.post { if (active()) profile = confirmed }
         }
 
@@ -274,7 +294,12 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
 
         private fun runAura() {
             val connection = AuraEthernet(app)
-            val input = AuraInputControl(id) {
+            val input = AuraInputControl(attached = {
+                val usb = manager
+                val present = usb?.deviceList?.values?.singleOrNull(::isAura)
+                active() && usb != null && present != null && present.deviceName == device.deviceName &&
+                    present.deviceId == device.deviceId && usb.hasPermission(present)
+            }) {
                 main.post { if (active()) onStatus(currentStatus) }
             }
             auraConnection.set(connection)
@@ -415,7 +440,7 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
             val correction = Quaternion.axisAngle(Vector3(1f, 0f, 0f), if (max) -0.07f else -0.022f)
             val filter = InertialOrientation(correction)
             val clock = DeviceTicks(wrapsAt32Bits = false)
-            val fov = verticalFov(if (max) 49f else 43f)
+            val diagonalFov = if (max) 49f else 43f
             val scale = if (max) RokidBrightnessScale.MAX else RokidBrightnessScale.AIR
             val brightness = usb.rokidBrightness(scale)
             var nextModeQuery = 0L
@@ -438,7 +463,9 @@ class GlassesTracking(context: Context, private val onStatus: (TrackingStatus) -
                             reportRokidBrightness(scale, result, request)
                         }
                     } else if (now >= nextModeQuery) {
-                        mode(usb.rokidDisplayMode(), fov)
+                        val display = usb.rokidDisplayMode(max)
+                        val height = display.stereoHeight
+                        mode(display.layout, verticalFov(diagonalFov, height = height ?: 1080), height)
                         reportRokidBrightness(scale, brightness.read())
                         nextModeQuery = now + MODE_QUERY_INTERVAL
                     }

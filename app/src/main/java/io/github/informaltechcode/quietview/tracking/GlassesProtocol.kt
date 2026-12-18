@@ -109,6 +109,22 @@ internal object RayNeoAir {
     }
 }
 
+internal enum class RokidDisplayMode(val layout: GlassesDisplayMode, val stereoHeight: Int? = null) {
+    UNKNOWN(GlassesDisplayMode.UNKNOWN),
+    MONO(GlassesDisplayMode.MONO),
+    SBS_1080(GlassesDisplayMode.SIDE_BY_SIDE, 1080),
+    SBS_1200(GlassesDisplayMode.SIDE_BY_SIDE, 1200);
+
+    companion object {
+        fun fromReport(value: Int, max: Boolean): RokidDisplayMode = when (value) {
+            0, 3 -> MONO
+            1 -> SBS_1080
+            4, 5 -> if (max) SBS_1200 else UNKNOWN
+            else -> UNKNOWN
+        }
+    }
+}
+
 internal class RokidReports {
     data class Part(val tick: Long, val value: Vector3)
 
@@ -183,6 +199,7 @@ internal class DeviceTicks(private val wrapsAt32Bits: Boolean) {
     private var validAt = 0L
 
     fun advance(value: Long, nowNanos: Long): Long? {
+        if (value == tick) return null
         val first = tick == -1L || nowNanos - validAt > PoseTimeline.STALE_NANOS
         val delta = when {
             first -> 0L

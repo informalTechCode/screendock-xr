@@ -15,8 +15,7 @@ internal class GlassesDisplaySettings(
     private val tracking: GlassesTracking,
     private val redraw: () -> Unit,
 ) {
-    var brightness = 100
-        private set
+    val brightness get() = external.brightness
     private var session: ScenePointer? = null
     private var dialog: AlertDialog? = null
     private var refreshReadings: (() -> Unit)? = null
@@ -24,7 +23,6 @@ internal class GlassesDisplaySettings(
     fun update() {
         if (session !== external.pointer) {
             session = external.pointer
-            brightness = 100
             dialog?.dismiss()
         }
         if (dialog?.isShowing == true) refreshReadings?.invoke()
@@ -48,7 +46,7 @@ internal class GlassesDisplaySettings(
         dialogs.note(pane, "Dims every video feed in the glasses for this workspace.")
         dialogs.brightnessSlider(pane, "Workspace brightness", brightness) { value ->
             if (external.pointer === opened) {
-                brightness = value
+                external.brightness = value
                 redraw()
             }
         }
@@ -56,10 +54,10 @@ internal class GlassesDisplaySettings(
             dialogs.note(pane, "For Aura hardware brightness, press + or − under the right temple. For color, open Display in the glasses’ menu.")
         }
         val aura = dialogs.action(pane, "Aura input mode") {
-            val token = tracking.auraInputSession ?: return@action
+            val control = tracking.selectedAuraInput ?: return@action
             val modes = listOf(GlassesDisplayMode.MONO, GlassesDisplayMode.SIDE_BY_SIDE)
             watch(dialogs.picker("Aura input mode", listOf("2D", "Side-by-side")) { index ->
-                val queued = tracking.requestAuraInput(modes[index], token)
+                val queued = external.requestAuraInput(opened, control, modes[index])
                 if (external.pointer === opened) show(if (queued) null else "The glasses are busy or disconnected.")
             })
         }
@@ -88,7 +86,7 @@ internal class GlassesDisplaySettings(
                 "Active Android output · ${active.width} × ${active.height} · ${active.rateLabel}\nRequested refresh rate · $preference"
             if (output.text != summary) output.text = summary
             refresh.isEnabled = rates?.modes?.isNotEmpty() == true
-            aura.isVisible = tracking.auraInputSession != null
+            aura.isVisible = tracking.selectedAuraInput != null
             val mode = active?.let { tracking.auraInputStatus(it.width, it.height) }
             inputMode.isVisible = mode != null
             if (mode != null && inputMode.text != mode) inputMode.text = mode

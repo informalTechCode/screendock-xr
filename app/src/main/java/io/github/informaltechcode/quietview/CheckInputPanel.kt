@@ -29,7 +29,7 @@ internal class CheckInputPanel(
     private val timer = Handler(Looper.getMainLooper())
     private var current: AlertDialog? = null
 
-    fun show(index: Int) {
+    fun show(index: Int, onBack: () -> Unit) {
         dismiss()
         val slot = inputs.slots[index]
         val body = dialogs.body()
@@ -63,7 +63,7 @@ internal class CheckInputPanel(
         body.addView(toneInfo)
         tone.setOnClickListener { audio.playTestTone() }
         val frameRates = FrameRateMeter()
-        val dialog = dialogs.panel("Check input · Display ${index + 1}", body)
+        val dialog = dialogs.panel("Check input · Display ${index + 1}", body, onBack = onBack)
         current = dialog
         dialog.setOnDismissListener { if (current === dialog) clear() }
         val refresh = object : Runnable {
@@ -86,7 +86,7 @@ internal class CheckInputPanel(
                     else -> "Awaiting grant"
                 }
                 grant.text = "Camera · ${if (camera) "Granted" else "Required"}   USB · $usb"
-                state.text = listOfNotNull(slot.status.label, slot.detail).joinToString(" · ")
+                state.text = listOfNotNull(slot.status.label, slot.detail, slot.mjpegSuggestion).joinToString(" · ")
                 mode.text = play?.let { "${it.mode.label()} · ${it.speed.label()}" } ?: "Awaiting negotiation"
                 val rates = stats?.let { frameRates.update(slot.generation, SystemClock.elapsedRealtime(), it.assembledFrames, it.decodedFrames) }
                 val firstFrame = when {

@@ -2,13 +2,17 @@
 
 ## Unreleased (0.3.0)
 
+- Developer tools can allow Android screen recording for an individual viewer. Video is protected by default.
 - Renamed the viewers to ScreenDock XR and ScreenDock XR Companion.
+- Added ScreenDock XR Companion 2 for a third independent capture window in Aura Home Space. Each viewer can open the other two and identifies the viewer using a capture card.
+- Entering a workspace asks for confirmation before closing the other ScreenDock viewers from the same build and releasing their capture cards for selection.
 - Added offline Help in Settings with Full Space gestures. Each viewer now opens with a simpler Controls menu. Enable Developer tools in Settings for the input monitor, capture statistics and tuning.
 - The external workspace opens with floating panels you can move and resize using the phone trackpad. Each panel has a move grip and a resize handle. **Move screen** on the phone also lets you position the selected feed and adjust its depth. Head tracking is optional.
 - Added experimental XREAL Aura head tracking on phones over the glasses’ local USB‑Ethernet connection.
 - Added glasses display settings on phones. Users can dim all feeds, request a refresh rate advertised by Android, choose 2D or side-by-side on a connected Aura, and adjust hardware brightness on a connected Rokid Air or Max.
 - ScreenDock XR and Companion can each play a selected capture card while both viewers are visible. Paired setups remember both audio choices.
-- In Full Space, display settings open where you press on the picture. Quick Settings scales to that video window with larger text and touch targets. The default display group sits 60 cm farther away when entering or recentering the workspace.
+- In Full Space, display settings open where you press on the picture. Quick Settings scales to that video window with larger text and touch targets.
+- Full Space panels and their grab handles now match each capture picture’s aspect ratio by default. Recenter places the middle display or gap at Android XR’s recommended center. Enable **Use head direction to recenter** to place it where you point your head, including up or down.
 - The video mode picker shows each advertised resolution once, with the 30 or 60 fps options available for that input.
 - Capture startup reports when a video mode exceeds available buffer memory. USB video and audio read SuperSpeed bandwidth from the descriptor belonging to the selected endpoint.
 - External glasses apply optical calibration when it arrives and pause output on a wide stereo display if the glasses stop confirming its mode.

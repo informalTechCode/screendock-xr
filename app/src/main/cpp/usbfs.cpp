@@ -100,6 +100,7 @@ int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, Us
 
     pipe->interface_id = interface_id;
     pipe->original_control_interface = -1;
+    pipe->claimed_control_interface = -1;
     pipe->reprobe_control = reprobe_control ? handoff : UsbHandoff::None;
     if (ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &pipe->interface_id) < 0) {
         const int error = errno;
@@ -111,6 +112,31 @@ int usb_claim(UsbPipe* pipe, int fd, int interface_id, int control_interface, Us
     return 0;
 }
 
+int usb_claim_audio_clock(UsbPipe* pipe, int control_interface) {
+    if (ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &control_interface) < 0) {
+        const int error = errno;
+        if (error != EBUSY || pipe->reprobe_control != UsbHandoff::AudioStreaming) return -error;
+        usbdevfs_getdriver owner{};
+        if (get_driver(pipe->fd, control_interface, &owner) != 0 || !driver_matches(owner, kAudioDriver)) return -EBUSY;
+        // A validated capture-only UAC2 function can retain its clock interface in snd-usb-audio
+        // after the stream is claimed. The atomic driver check also protects a newly arrived owner.
+        pipe->original_control_interface = control_interface;
+        const int result = claim_from_driver(pipe->fd, control_interface, kAudioDriver);
+        if (result < 0) return result;
+    }
+    pipe->claimed_control_interface = control_interface;
+    return 0;
+}
+
+int usb_verify_claim(const UsbPipe* pipe) {
+    usbdevfs_getdriver owner{};
+    const int status = get_driver(pipe->fd, pipe->interface_id, &owner);
+    if (status < 0) return status;
+    if (!driver_matches(owner, "usbfs")) return -EBUSY;
+    // A normal claim is idempotent for our FD and fails if a different usbfs FD owns it.
+    return ioctl(pipe->fd, USBDEVFS_CLAIMINTERFACE, &pipe->interface_id) == 0 ? 0 : -errno;
+}
+
 int usb_alternate(UsbPipe* pipe, int alternate) {
     usbdevfs_setinterface setting{static_cast<unsigned>(pipe->interface_id), static_cast<unsigned>(alternate)};
     if (ioctl(pipe->fd, USBDEVFS_SETINTERFACE, &setting) < 0) return -errno;
@@ -118,10 +144,10 @@ int usb_alternate(UsbPipe* pipe, int alternate) {
     return 0;
 }
 
-int usb_control(const UsbPipe* pipe, int type, int request, int value, int index, void* bytes, int length) {
+int usb_control(const UsbPipe* pipe, int type, int request, int value, int index, void* bytes, int length, int timeout_ms) {
     usbdevfs_ctrltransfer control{
         static_cast<uint8_t>(type), static_cast<uint8_t>(request), static_cast<uint16_t>(value),
-        static_cast<uint16_t>(index), static_cast<uint16_t>(length), 700, bytes,
+        static_cast<uint16_t>(index), static_cast<uint16_t>(length), static_cast<unsigned>(timeout_ms), bytes,
     };
     const int result = ioctl(pipe->fd, USBDEVFS_CONTROL, &control);
     return result < 0 ? -errno : result;
@@ -135,12 +161,6 @@ int usb_speed(const UsbPipe* pipe) {
 int usb_clear_halt(const UsbPipe* pipe, int endpoint) {
     unsigned address = static_cast<unsigned>(endpoint);
     return ioctl(pipe->fd, USBDEVFS_CLEAR_HALT, &address) == 0 ? 0 : -errno;
-}
-
-int usb_submit(const UsbPipe* pipe, UsbRequest* request) {
-    if (ioctl(pipe->fd, USBDEVFS_SUBMITURB, request->urb) < 0) return -errno;
-    request->pending = true;
-    return 0;
 }
 
 int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count) {
@@ -172,12 +192,15 @@ int usb_prepare(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count,
     return 0;
 }
 
-int usb_start(UsbPipe* pipe, int endpoint, int packet_bytes, int packet_count, int request_count) {
-    const int prepared = usb_prepare(pipe, endpoint, packet_bytes, packet_count, request_count);
-    if (prepared < 0) return prepared;
-    for (int index = 0; index < request_count; ++index) {
-        const int result = usb_submit(pipe, &pipe->requests[index]);
-        if (result < 0) return result;
+int usb_replenish(UsbPipe* pipe) {
+    for (int index = 0; index < pipe->request_count; ++index) {
+        auto* request = &pipe->requests[index];
+        if (request->pending) continue;
+        if (ioctl(pipe->fd, USBDEVFS_SUBMITURB, request->urb) < 0) {
+            // Drain requests already accepted by the kernel, then retry this idle buffer.
+            return errno == EAGAIN || errno == EINTR ? 1 : -errno;
+        }
+        request->pending = true;
     }
     return 0;
 }
@@ -226,11 +249,13 @@ void usb_close(UsbPipe* pipe) {
         usb_quiesce(pipe);
         if (pipe->claimed) {
             if (pipe->alternate != 0) usb_alternate(pipe, 0);
-            const bool control_held = prepare_control_reprobe(pipe);
+            int held_control = pipe->claimed_control_interface;
+            if (held_control < 0 && prepare_control_reprobe(pipe)) held_control = pipe->original_control_interface;
             ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &pipe->interface_id);
-            if (control_held) ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &pipe->original_control_interface);
+            if (held_control >= 0) ioctl(pipe->fd, USBDEVFS_RELEASEINTERFACE, &held_control);
+            if (pipe->kernel_handoff) reconnect_kernel(pipe);
+            else reconnect_if_unbound(pipe->fd, pipe->original_control_interface);
         }
-        if (pipe->kernel_handoff) reconnect_kernel(pipe);
         close(pipe->fd);
         pipe->fd = -1;
     }

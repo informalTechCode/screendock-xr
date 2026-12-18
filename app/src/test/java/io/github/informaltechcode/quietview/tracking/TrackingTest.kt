@@ -67,6 +67,21 @@ class TrackingTest {
         assertEquals(GlassesDisplayMode.MONO, GlassesDisplayMode.MONO.forSurface(3840, 1080))
     }
 
+    @Test fun rokidStereoRequiresTheRasterReportedByTheSelectedModel() {
+        for (code in listOf(4, 5)) {
+            val max = RokidDisplayMode.fromReport(code, max = true)
+            assertEquals(GlassesDisplayMode.SIDE_BY_SIDE, max.layout.forSurface(3840, 1200, max.stereoHeight))
+            assertNull(max.layout.forSurface(3840, 1080, max.stereoHeight))
+            val air = RokidDisplayMode.fromReport(code, max = false)
+            assertNull(air.layout.forSurface(3840, 1200, air.stereoHeight))
+        }
+        val fullHd = RokidDisplayMode.fromReport(1, max = false)
+        assertEquals(GlassesDisplayMode.SIDE_BY_SIDE, fullHd.layout.forSurface(3840, 1080, fullHd.stereoHeight))
+        assertNull(fullHd.layout.forSurface(3840, 1200, fullHd.stereoHeight))
+        assertEquals(RokidDisplayMode.UNKNOWN, RokidDisplayMode.fromReport(2, max = true))
+        assertNull(GlassesDisplayMode.UNKNOWN.forSurface(3840, 1200))
+    }
+
     @Test fun vitureReportMappingAndInvalidPackets() {
         val payload = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
         payload.putInt(12).putInt(-2)
@@ -101,6 +116,12 @@ class TrackingTest {
         assertNull(unwrapped.advance(1_000L, 6))
         assertNull(unwrapped.advance(999L, 7))
         assertEquals(10L, unwrapped.advance(1_010L, 10))
+        for (clock in listOf(wrapped, unwrapped)) {
+            val frozen = if (clock === wrapped) 42L else 1_010L
+            for (second in 1L..5L) assertNull(clock.advance(frozen, second * 1_000_000_000L))
+            assertEquals(0L, clock.advance(frozen + 1, 5_100_000_000L))
+            assertEquals(1L, clock.advance(frozen + 2, 5_101_000_000L))
+        }
     }
 
     @Test fun recenterKeepsAnIndependentOriginAndHoldsDirectionAcrossTrackingLoss() {
