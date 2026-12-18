@@ -56,6 +56,7 @@ import io.github.informaltechcode.quietview.geometry.Size
 import io.github.informaltechcode.quietview.render.CameraView
 import io.github.informaltechcode.quietview.render.FrameAccess
 import io.github.informaltechcode.quietview.render.PanelHandle
+import io.github.informaltechcode.quietview.render.PanelMove
 import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderFrame
 import io.github.informaltechcode.quietview.render.RenderScene
@@ -1084,9 +1085,9 @@ class ViewerInstrumentation : Instrumentation() {
                 val panels = RenderScene(listOf(Plane(0, depth = 1.8f, yaw = 15f), Plane(1, depth = 2.8f)), spatial = true)
                 check(renderer.draw(panels, 300, 160, CameraView(sideBySide = true)))
                 check(pointer.hits.slotAt(pointer.position) == 0)
-                val near = checkNotNull(pointer.hits.positionAtDepth(PointerPosition(.5f, .5f), 1.8f))
-                val right = checkNotNull(pointer.hits.positionAtDepth(PointerPosition(.7f, .5f), 1.8f))
-                check(abs(near.first) < .001f && abs(near.second) < .001f && right.first > .1f)
+                val near = checkNotNull(pointer.hits.aroundViewer(PointerPosition(.5f, .5f), 1.8f))
+                val right = checkNotNull(pointer.hits.aroundViewer(PointerPosition(.7f, .5f), 1.8f))
+                check(abs(near.first) < .01f && abs(near.second) < .001f && right.first > 3f)
                 val cursor = pixel(75 to 80)
                 check(Color.green(cursor) == 255 && Color.red(cursor) in 150..170 && pixel(225 to 80) == cursor)
                 val gripScene = RenderScene(listOf(Plane(0, size = Size(.8f, .56f))), spatial = true)
@@ -1108,6 +1109,20 @@ class ViewerInstrumentation : Instrumentation() {
                         "$grip did not highlight under the pointer in both eyes"
                     }
                 }
+                // Hold the same pointer through a 90° head turn. The preview and drop use the same ray.
+                pointer.position = PointerPosition(.5f, .5f)
+                val original = gripScene.planes.single()
+                val anchor = checkNotNull(pointer.hits.aroundViewer(pointer.position, original.distance))
+                val move = PanelMove(original.slot, anchor, pointer.position)
+                val turned = CameraView(y = -.70710677f, w = .70710677f, sideBySide = true)
+                check(renderer.ready() && renderer.draw(gripScene.copy(move = move), 300, 160, turned))
+                check(pointer.hits.slotAt(pointer.position) == original.slot)
+                val dropped = move.position(original, pointer.hits)
+                check(abs(dropped.azimuth - 90f) < .01f)
+                val previewPixel = pixel(55 to 80)
+                check(renderer.ready() && renderer.draw(gripScene.copy(planes = listOf(dropped)), 300, 160, turned))
+                check(pointer.hits.slotAt(pointer.position) == original.slot)
+                check(pixel(55 to 80) == previewPixel)
                 check(renderer.ready() && renderer.draw(panels, 300, 160, CameraView(blank = true)))
                 check(pointer.hits.slotAt(pointer.position) == null && pixel(75 to 80) == Color.BLACK)
             }

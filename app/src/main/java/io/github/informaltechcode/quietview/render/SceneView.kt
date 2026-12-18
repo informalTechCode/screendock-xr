@@ -23,6 +23,7 @@ data class RenderScene(
     val spatial: Boolean = false,
     val brightness: Int = 100,
     val pictureClarity: PictureClarity? = null,
+    val move: PanelMove? = null,
 )
 
 /** Its display-paced worker owns all EGL and texture resources. */
@@ -83,15 +84,17 @@ private class RenderWorker(
     private var eglSurface = EGL14.EGL_NO_SURFACE
     private var renderer: SceneRenderer? = null
     private var choreographer: Choreographer? = null
+    @Volatile private var closing = false
     private var failed = false
     private var presented = false
     private val frameCallback = Choreographer.FrameCallback(::draw)
 
     init {
         handler.post {
+            if (closing) return@post
             try {
                 initialize()
-                choreographer = Choreographer.getInstance().also { it.postFrameCallback(frameCallback) }
+                if (!closing) choreographer = Choreographer.getInstance().also { it.postFrameCallback(frameCallback) }
             } catch (_: IllegalStateException) {
                 fail()
             }
@@ -104,6 +107,7 @@ private class RenderWorker(
     }
 
     fun close() {
+        closing = true
         val released = CountDownLatch(1)
         handler.post {
             try {
@@ -133,15 +137,21 @@ private class RenderWorker(
         eglContext = EGL14.eglCreateContext(
             eglDisplay, config, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
         )
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
-        check(eglContext != EGL14.EGL_NO_CONTEXT && eglSurface != EGL14.EGL_NO_SURFACE)
+        check(eglContext != EGL14.EGL_NO_CONTEXT && !closing && surface.isValid)
+        eglSurface = try {
+            EGL14.eglCreateWindowSurface(eglDisplay, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+        } catch (_: IllegalArgumentException) {
+            // Android can revoke a presentation surface between isValid and the native EGL call.
+            EGL14.EGL_NO_SURFACE
+        }
+        check(eglSurface != EGL14.EGL_NO_SURFACE)
         check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext))
         EGL14.eglSwapInterval(eglDisplay, 1)
         renderer = SceneRenderer(frames, pointer)
     }
 
     private fun draw(frameTimeNanos: Long) {
-        if (failed) return
+        if (closing || failed) return
         val current = scene.get()
         val engine = renderer ?: return
         val canDraw = width > 0 && height > 0 && engine.ready()

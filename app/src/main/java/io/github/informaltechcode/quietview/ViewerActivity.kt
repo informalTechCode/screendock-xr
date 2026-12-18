@@ -56,7 +56,7 @@ import io.github.informaltechcode.quietview.geometry.PictureFraming
 import io.github.informaltechcode.quietview.geometry.PictureRotation
 import io.github.informaltechcode.quietview.geometry.Plane
 import io.github.informaltechcode.quietview.geometry.Size
-import io.github.informaltechcode.quietview.geometry.centeredRow
+import io.github.informaltechcode.quietview.geometry.curvedRow
 import io.github.informaltechcode.quietview.geometry.MAX_PANEL_SIZE
 import io.github.informaltechcode.quietview.geometry.MIN_PANEL_SIZE
 import io.github.informaltechcode.quietview.setups.ViewerSetup
@@ -64,12 +64,13 @@ import io.github.informaltechcode.quietview.render.PictureClarity
 import io.github.informaltechcode.quietview.render.RenderScene
 import io.github.informaltechcode.quietview.render.RenderSource
 import io.github.informaltechcode.quietview.render.PanelHandle
+import io.github.informaltechcode.quietview.render.PanelMove
 import io.github.informaltechcode.quietview.render.PointerPosition
 import io.github.informaltechcode.quietview.render.ScenePointer
 import io.github.informaltechcode.quietview.render.SceneView
 import io.github.informaltechcode.quietview.tracking.GlassesTracking
 import io.github.informaltechcode.quietview.tracking.TrackingStatus
-import io.github.informaltechcode.quietview.tracking.isAura
+import io.github.informaltechcode.quietview.tracking.xrealGlasses
 import io.github.informaltechcode.quietview.workspace.AuraWorkspace
 import io.github.informaltechcode.quietview.workspace.ExternalWorkspace
 import io.github.informaltechcode.quietview.workspace.HEAD_TRACKING_PERMISSION
@@ -98,7 +99,7 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var trackpad: WorkspaceTrackpad
     private data class PanelDrag(
         val original: Plane, val source: RenderSource, val handle: PanelHandle, val anchor: Pair<Float, Float>,
-        val visual: Plane, var point: PointerPosition, var preview: Plane = original,
+        val visual: Plane, var point: PointerPosition, var resized: Plane? = null, var move: PanelMove? = null,
     )
     private var panelDrag: PanelDrag? = null
     private var externalTiles = false
@@ -293,7 +294,7 @@ class ViewerActivity : ComponentActivity() {
         }, { direction ->
             movingSlot?.let { index ->
                 val p = layout[index]
-                layout.update(p.copy(depth = p.depth + .15f * direction))
+                layout.update(p.atDistance(p.distance + .15f * direction))
                 redraw()
             }
         }, ::slideTrackpad, ::externalPanelGesture, ::grabPanel, ::releasePanel)
@@ -560,15 +561,15 @@ class ViewerActivity : ComponentActivity() {
             val externalPlanes = when {
                 !externalTiles -> live.map { plane ->
                     val drag = panelDrag?.takeIf { it.original.slot == plane.slot }
-                    val positioned = drag?.preview ?: plane
-                    if (plane.slot == focused && !(drag?.handle == PanelHandle.RESIZE && positioned != plane))
+                    val positioned = drag?.resized ?: plane
+                    if (plane.slot == focused && positioned == plane)
                         positioned.enlargedInPlace() else positioned
                 }
                 focused != null -> live.filter { it.slot == focused }
                 else -> live
             }
             external.update(RenderScene(externalPlanes, spatial = !externalTiles, brightness = glassesSettings.brightness,
-                pictureClarity = clarity), tracked = trackingActive)
+                pictureClarity = clarity, move = panelDrag?.move), tracked = trackingActive)
         }
         if (screenAvailable && (live.isNotEmpty() || spatial)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -953,7 +954,7 @@ class ViewerActivity : ComponentActivity() {
                 redraw()
             })
             for (adapter in adapters) {
-                val name = if (isAura(adapter)) "XREAL Aura" else adapter.productName ?: "USB glasses"
+                val name = xrealGlasses(adapter)?.label ?: adapter.productName ?: "USB glasses"
                 actions.add("Track $name" to {
                     externalTiles = false
                     redraw()
@@ -1036,7 +1037,7 @@ class ViewerActivity : ComponentActivity() {
         panelDrag = null
         tracking.recenter()
         val live = layout.visible.filter { inputs.source(it.slot) != null }
-        if (live.isNotEmpty()) layout.update(centeredRow(live))
+        if (live.isNotEmpty()) layout.update(curvedRow(live))
         external.pointer?.position = PointerPosition(.5f, .5f)
         redraw()
     }
@@ -1063,9 +1064,15 @@ class ViewerActivity : ComponentActivity() {
         val visual = if (slot == enlarged) plane.enlargedInPlace() else plane
         val point = if (movingSlot != null) PointerPosition(.5f, .5f) else pointer.position
         val anchor = (if (handle == PanelHandle.RESIZE) hits.positionOnPlane(point, visual)
-            else hits.positionAtDepth(point, plane.depth)) ?: return false
+            else hits.aroundViewer(point, plane.distance)) ?: return false
         selected = slot
-        panelDrag = PanelDrag(plane, source, handle, anchor, visual, point)
+        val drag = PanelDrag(plane, source, handle, anchor, visual, point)
+        panelDrag = drag
+        // Move screen is explicit. For ordinary taps and holds wait for the drag threshold.
+        if (movingSlot != null) {
+            drag.move = PanelMove(slot, anchor, point)
+            redraw()
+        }
         return true
     }
 
@@ -1075,16 +1082,11 @@ class ViewerActivity : ComponentActivity() {
         val drag = panelDrag ?: return
         // Relative strokes in Move screen start at the view center, even if the selected panel is offscreen.
         drag.point = if (movingSlot != null) PointerPosition(drag.point.x + dx, drag.point.y + dy) else pointer.position
-        val hits = pointer.hits
-        drag.preview = when (drag.handle) {
-            PanelHandle.MOVE -> {
-                val position = hits.positionAtDepth(drag.point, drag.original.depth) ?: return
-                drag.original.copy(x = drag.original.x + position.first - drag.anchor.first,
-                    y = drag.original.y + position.second - drag.anchor.second).bounded()
-            }
+        when (drag.handle) {
+            PanelHandle.MOVE -> drag.move = PanelMove(drag.original.slot, drag.anchor, drag.point)
             PanelHandle.RESIZE -> {
-                val position = hits.positionOnPlane(drag.point, drag.visual) ?: return
-                resizeFromCorner(drag.visual, position.first - drag.anchor.first, drag.anchor.second - position.second)
+                val position = pointer.hits.positionOnPlane(drag.point, drag.visual) ?: return
+                drag.resized = resizeFromCorner(drag.visual, position.first - drag.anchor.first, drag.anchor.second - position.second)
             }
         }
         redraw()
@@ -1110,11 +1112,15 @@ class ViewerActivity : ComponentActivity() {
     private fun releasePanel(save: Boolean) {
         val drag = panelDrag ?: return
         panelDrag = null
-        if (save && screenAvailable && external.isPresenting && !externalTiles && external.warning == null &&
+        val pointer = external.pointer
+        if (save && screenAvailable && pointer != null && !externalTiles && external.warning == null &&
             inputs.source(drag.original.slot) === drag.source &&
-            layout.visible.any { it == drag.original } && drag.preview != drag.original) {
-            if (drag.handle == PanelHandle.RESIZE && enlarged == drag.original.slot) enlarged = null
-            layout.update(drag.preview)
+            layout.visible.any { it == drag.original }) {
+            val placed = drag.move?.position(drag.original, pointer.hits) ?: drag.resized
+            if (placed != null && placed != drag.original) {
+                if (drag.handle == PanelHandle.RESIZE && enlarged == drag.original.slot) enlarged = null
+                layout.update(placed)
+            }
         }
         redraw()
     }
@@ -1234,10 +1240,10 @@ class ViewerActivity : ComponentActivity() {
             layout.update(change(layout[index]))
             redraw()
         }
-        dialogs.stepper(content, "Horizontal", "Left", "Right") { modify { p -> p.copy(x = p.x + .12f * it) } }
+        dialogs.stepper(content, "Around you", "Left", "Right") { modify { p -> p.orbit(5f * it) } }
         dialogs.stepper(content, "Vertical", "Down", "Up") { modify { p -> p.copy(y = p.y + .12f * it) } }
-        dialogs.stepper(content, "Depth", "Closer", "Farther") { modify { p -> p.copy(depth = p.depth + .15f * it) } }
-        dialogs.stepper(content, "Angle", "Left", "Right") { modify { p -> p.copy(yaw = p.yaw + 5f * it) } }
+        dialogs.stepper(content, "Distance", "Closer", "Farther") { modify { p -> p.atDistance(p.distance + .15f * it) } }
+        dialogs.stepper(content, "Angle", "Left", "Right") { modify { p -> p.turned(5f * it) } }
         fun resize(horizontal: Boolean, step: Int) = modify { saved ->
             val shown = if (matchCapture) fullSpacePanel(saved) else saved
             val size = shown.size
@@ -1438,6 +1444,6 @@ class ViewerActivity : ComponentActivity() {
         TrackingStatus.TRACKING -> "Display-only · optical profile unavailable"
         TrackingStatus.TRACKING_LOST -> "Tracking lost"
         TrackingStatus.BUSY_OR_UNAVAILABLE -> "Tracking busy or unavailable"
-        TrackingStatus.AURA_LINK_UNAVAILABLE -> "Aura USB Ethernet unavailable. Check your cable or dock."
+        TrackingStatus.XREAL_LINK_UNAVAILABLE -> "XREAL USB Ethernet unavailable. Check your cable or dock."
     }
 }

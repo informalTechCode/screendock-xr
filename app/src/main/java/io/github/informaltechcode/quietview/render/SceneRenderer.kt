@@ -94,13 +94,19 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
         val stereo = camera.sideBySide && width % 2 == 0
         val eyeWidth = if (stereo) width / 2 else width
         perPlaneVisible.fill(false)
+        var inverse: FloatArray? = null
         if (scene.spatial) {
             val angle = camera.verticalFov.coerceIn(15f, 80f)
             Matrix.perspectiveM(projection, 0, angle, eyeWidth.toFloat() / height, .1f, 25f)
             rotationView(camera)
             Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
+            if (pointer != null && !camera.blank) {
+                inverse = FloatArray(16).takeIf { Matrix.invertM(it, 0, viewProjection, 0) }
+            }
+            // A stationary finger still moves through world space when the viewer turns.
+            val move = scene.move
             for (plane in scene.planes) {
-                model(plane)
+                model(if (move?.slot == plane.slot) move.position(plane, PointerHits(inverseViewProjection = inverse)) else plane)
                 val clip = perPlaneTransform[plane.slot]
                 Matrix.multiplyMM(clip, 0, viewProjection, 0, model, 0)
                 perPlaneVisible[plane.slot] = inFrustum(clip)
@@ -140,11 +146,9 @@ internal class SceneRenderer(private val frames: FrameAccess, private val pointe
         val tiles = if (scene.spatial) emptyList() else gridCells(scene.planes, eyeWidth, height)
         val hover = if (pointer != null && cursor != null) {
             val hits = if (scene.spatial) {
-                val inverse = FloatArray(16)
-                val canUnproject = Matrix.invertM(inverse, 0, viewProjection, 0)
                 PointerHits(panels = scene.planes.filter { perPlaneVisible[it.slot] }.map {
                     PointerHits.Panel(it.slot, perPlaneTransform[it.slot].copyOf())
-                }, inverseViewProjection = inverse.takeIf { canUnproject })
+                }, inverseViewProjection = inverse)
             } else {
                 PointerHits(tiles = tiles.map {
                     PointerHits.Tile(it.plane.slot, it.x.toFloat() / eyeWidth, 1f - (it.y + it.height).toFloat() / height,
