@@ -98,7 +98,7 @@ dependencies {
     compileOnly(project(":xr-abi"))
     implementation("androidx.activity:activity:1.8.0")
     implementation("androidx.xr.scenecore:scenecore:1.0.0")
-    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.49")
+    implementation("org.khronos.openxr:openxr_loader_for_android:1.1.67")
     testImplementation("junit:junit:4.13.2")
 }
 
