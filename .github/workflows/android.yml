@@ -41,7 +41,7 @@ jobs:
         id: source
         run: bash scripts/verify_ref.sh
       - uses: gradle/actions/wrapper-validation@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21.0.10
@@ -134,7 +134,7 @@ jobs:
         env:
           SCREENDOCK_XR_CHECKED_COMMIT: ${{ needs.checks.outputs.source_commit }}
         run: bash scripts/verify_ref.sh sign
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21.0.10
@@ -214,7 +214,7 @@ jobs:
         env:
           SCREENDOCK_XR_CHECKED_COMMIT: ${{ needs.sign.outputs.source_commit }}
         run: bash scripts/verify_ref.sh
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21.0.10
